@@ -8,16 +8,17 @@ const hre = require("hardhat");
 const fs = require("fs");
 
 async function main() {
-  const Land = await hre.ethers.getContractFactory("Land");
-  const land = await Land.deploy();
+  const BuyLand = await hre.ethers.getContractFactory("BuyLand");
+  const buyLand = await BuyLand.deploy();
 
-  await land.deployed();
+  await buyLand.deployed();
 
-  console.log(`Deployed to ${land.address}`);
+  console.log(`Deployed to ${buyLand.address}`);
   fs.writeFileSync(
-    "../config.js",
+    "./config.js",
     `
-  export const landAddress = "${land.address}"
+  export const landAddress = "${buyLand.address}"
+  export const rpcUrl = "http://127.0.0.1:8545"
   `
   );
 }

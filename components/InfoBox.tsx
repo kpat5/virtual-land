@@ -1,75 +1,74 @@
-import React, { useState } from "react";
+import React from "react";
 
-const InfoBox = () => {
-  const [showModal, setShowModal] = useState(false);
+type Props = {
+  landId: string;
+  price: number | string;
+  owner: string;
+  isOwner: boolean;
+  onClose: () => void;
+  onBuy: () => void;
+};
+
+const InfoBox: React.FC<Props> = ({
+  landId,
+  price,
+  owner,
+  isOwner,
+  onClose,
+  onBuy,
+}) => {
   return (
-    <>
-      <button
-        className="bg-blue-200 text-black active:bg-blue-500 
-      font-bold px-6 py-3 rounded shadow hover:shadow-lg outline-none focus:outline-none mr-1 mb-1"
-        type="button"
-        onClick={() => setShowModal(true)}
-      >
-        Fill Details
-      </button>
-      {showModal ? (
-        <>
-          <div className="flex justify-center items-center overflow-x-hidden overflow-y-auto fixed inset-0 z-50 outline-none focus:outline-none">
-            <div className="relative w-auto my-6 mx-auto max-w-3xl">
-              <div className="border-0 rounded-lg shadow-lg relative flex flex-col w-full bg-white outline-none focus:outline-none">
-                <div className="flex items-start justify-between p-5 border-b border-solid border-gray-300 rounded-t ">
-                  <h3 className="text-3xl font=semibold">General Info</h3>
-                  <button
-                    className="bg-transparent border-0 text-black float-right"
-                    onClick={() => setShowModal(false)}
-                  >
-                    <span className="text-black opacity-7 h-6 w-6 text-xl block bg-gray-400 py-0 rounded-full">
-                      x
-                    </span>
-                  </button>
-                </div>
-                <div className="relative p-6 flex-auto">
-                  <form className="bg-gray-200 shadow-md rounded px-8 pt-6 pb-8 w-full">
-                    <label className="block text-black text-sm font-bold mb-1">
-                      First Name
-                    </label>
-                    <input className="shadow appearance-none border rounded w-full py-2 px-1 text-black" />
-                    <label className="block text-black text-sm font-bold mb-1">
-                      Last Name
-                    </label>
-                    <input className="shadow appearance-none border rounded w-full py-2 px-1 text-black" />
-                    <label className="block text-black text-sm font-bold mb-1">
-                      Address
-                    </label>
-                    <input className="shadow appearance-none border rounded w-full py-2 px-1 text-black" />
-                    <label className="block text-black text-sm font-bold mb-1">
-                      City
-                    </label>
-                    <input className="shadow appearance-none border rounded w-full py-2 px-1 text-black" />
-                  </form>
-                </div>
-                <div className="flex items-center justify-end p-6 border-t border-solid border-blueGray-200 rounded-b">
-                  <button
-                    className="text-red-500 background-transparent font-bold uppercase px-6 py-2 text-sm outline-none focus:outline-none mr-1 mb-1"
-                    type="button"
-                    onClick={() => setShowModal(false)}
-                  >
-                    Close
-                  </button>
-                  <button
-                    className="text-white bg-yellow-500 active:bg-yellow-700 font-bold uppercase text-sm px-6 py-3 rounded shadow hover:shadow-lg outline-none focus:outline-none mr-1 mb-1"
-                    type="button"
-                    onClick={() => setShowModal(false)}
-                  >
-                    Submit
-                  </button>
-                </div>
-              </div>
-            </div>
+    <div className="flex justify-center items-center overflow-x-hidden overflow-y-auto fixed inset-0 z-50 outline-none focus:outline-none bg-black/50">
+      <div className="relative w-auto my-6 mx-auto max-w-md">
+        <div className="border-0 rounded-lg shadow-lg relative flex flex-col w-full bg-white outline-none focus:outline-none">
+          <div className="flex items-start justify-between p-5 border-b border-solid border-gray-300 rounded-t">
+            <h3 className="text-2xl font-semibold text-black">
+              Plot #{landId}
+            </h3>
+            <button
+              className="bg-transparent border-0 text-black float-right"
+              onClick={onClose}
+            >
+              <span className="text-black opacity-70 h-6 w-6 text-xl block bg-gray-200 rounded-full text-center leading-6">
+                x
+              </span>
+            </button>
           </div>
-        </>
-      ) : null}
-    </>
+          <div className="relative p-6 flex-auto">
+            <p className="text-black mb-2">
+              Owner:{" "}
+              {owner && owner !== "0x0000000000000000000000000000000000000000"
+                ? owner
+                : "Unowned"}
+            </p>
+            <p className="text-black mb-2">Price: {price} ETH</p>
+            {isOwner && (
+              <p className="text-green-600 font-semibold">
+                You own this plot
+              </p>
+            )}
+          </div>
+          <div className="flex items-center justify-end p-6 border-t border-solid border-gray-300 rounded-b">
+            <button
+              className="text-red-500 background-transparent font-bold uppercase px-6 py-2 text-sm outline-none focus:outline-none mr-1 mb-1"
+              type="button"
+              onClick={onClose}
+            >
+              Close
+            </button>
+            {!isOwner && (
+              <button
+                className="text-white bg-yellow-500 active:bg-yellow-700 font-bold uppercase text-sm px-6 py-3 rounded shadow hover:shadow-lg outline-none focus:outline-none mr-1 mb-1"
+                type="button"
+                onClick={onBuy}
+              >
+                Buy
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 };
 

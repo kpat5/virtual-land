@@ -1,15 +1,10 @@
-import { useFrame } from "@react-three/fiber";
-import { useEffect, useRef } from "react";
-import { useHelper, useTexture } from "@react-three/drei";
-import { BoxHelper } from "three";
-import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter";
-import Web3Modal from "web3modal";
+import { useRef, useState } from "react";
+import { useTexture } from "@react-three/drei";
 import { ethers } from "ethers";
-import landAbi from "../artifacts/contracts/Land.sol/Land.json";
-import { landAddress } from "../config";
-import InfoBox from "./InfoBox";
-import { Key, Dispatch, SetStateAction } from "react";
-import router from "next/router";
+import landAbi from "../artifacts/contracts/BuyLand.sol/BuyLand.json";
+import { landAddress, rpcUrl } from "../config";
+import { Color } from "three";
+import type { ToastType } from "./Toast";
 
 type Props = {
   uid: string;
@@ -17,75 +12,66 @@ type Props = {
   position: [number, number, number];
   dimensions: [number, number, number];
   price: number;
+  account: string;
   setLandId: (val: string) => void;
   setOwner: (val: string) => void;
   setIsOwner: (val: boolean) => void;
+  notify: (message: string, type?: ToastType) => void;
 };
 
-async function buyPlot(props: Props) {
-  // const web3Modal = new Web3Modal();
-  // const connection = await web3Modal.connect();
-  // const provider = new ethers.providers.Web3Provider(connection);
-  // const signer = provider.getSigner();
-  // const price = ethers.utils.parseUnits(props.price.toString(), "ether");
-  // let contract = new ethers.Contract(landAddress, landAbi.abi, signer);
-  console.log(props.uid);
-}
+const PLOT_TINTS = ["#c9b79c", "#b3c9a4", "#a9c1d9", "#d9c39a"];
+
+const readProvider = new ethers.providers.JsonRpcProvider(rpcUrl);
 
 const AnimatedBox: React.FC<Props> = (props) => {
-  const exporter = new GLTFExporter();
   const map = useTexture("/textures/pavement_03_diff_1k.png");
   const meshRef = useRef<THREE.Mesh>(null);
-  {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    props.isTesting ? useHelper(meshRef, BoxHelper, "blue") : null;
-  }
-  // const handleClick = () => {
-  //   alert("box clicked");
-  //   exporter.parse(meshRef.current, function (result) {
-  //     const data = JSON.stringify(result);
-  //     // const data = result.glb;
-  //     console.log(data);
-  //     console.log("aaa");
-  //   });
-  // };
-  // useEffect(() => {
-  // const f = () => {
+  const [hovered, setHovered] = useState(false);
 
-  // };
-  // });
-
-  useFrame(() => {
-    // console.log("Hi");
-    // if (meshRef.current) meshRef.current.rotation.z += 0.01;
-  });
+  const tint = PLOT_TINTS[parseInt(props.uid, 10) % PLOT_TINTS.length];
+  const baseColor = new Color(tint);
+  const color = hovered ? baseColor.clone().offsetHSL(0, 0, 0.12) : baseColor;
 
   const onClickHandler = async () => {
     props.setLandId(props.uid);
-    const web3Modal = new Web3Modal();
-    const connection = await web3Modal.connect();
-    const provider = new ethers.providers.Web3Provider(connection);
-    const signer = provider.getSigner();
-    // const price = ethers.utils.parseUnits(props.price.toString(), "ether");
-    let contract = new ethers.Contract(landAddress, landAbi.abi, signer);
-    let isOwn = await contract.getOwnerDetails(props.uid);
-    console.log(isOwn[0], isOwn[1]);
-    props.setIsOwner(isOwn[1]);
-    props.setOwner(isOwn[0]);
+    try {
+      const contract = new ethers.Contract(landAddress, landAbi.abi, readProvider);
+      const [owner, isOwn] = await contract.getOwnerDetails(
+        props.uid,
+        props.account ? { from: props.account } : {}
+      );
+      props.setOwner(owner);
+      props.setIsOwner(isOwn);
+    } catch (err) {
+      console.log(err);
+      props.notify(
+        "Couldn't load plot details. Is the local chain running?",
+        "error"
+      );
+    }
   };
+
   return (
-    <>
-      <mesh
-        ref={meshRef}
-        position={props.position}
-        onClick={onClickHandler}
-        scale={[1, 1, 1]}
-      >
-        <boxGeometry args={props.dimensions} />
-        <meshStandardMaterial map={map} />
-      </mesh>
-      {/* <InfoBox /> */}
-    </>
+    <mesh
+      ref={meshRef}
+      position={props.position}
+      onClick={onClickHandler}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        setHovered(true);
+        document.body.style.cursor = "pointer";
+      }}
+      onPointerOut={(e) => {
+        e.stopPropagation();
+        setHovered(false);
+        document.body.style.cursor = "auto";
+      }}
+      castShadow
+      scale={[1, 1, 1]}
+    >
+      <boxGeometry args={props.dimensions} />
+      <meshStandardMaterial map={map} color={color} />
+    </mesh>
   );
 };
 
