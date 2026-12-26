@@ -1,30 +1,37 @@
-// We require the Hardhat Runtime Environment explicitly here. This is optional
-// but useful for running the script in a standalone fashion through `node <script>`.
-//
-// You can also run a script with `npx hardhat run <script>`. If you do that, Hardhat
-// will compile your contracts, add the Hardhat Runtime Environment's members to the
-// global scope, and execute the script.
+// Deploys the land contract, puts every plot in data.json up for sale, and
+// saves the contract's address for the app. Run it through `npm run city`, or
+// with `npx hardhat run scripts/deploy.js --network localhost`.
 const hre = require("hardhat");
 const fs = require("fs");
+const path = require("path");
+const plots = require("../data.json");
 
 async function main() {
   const BuyLand = await hre.ethers.getContractFactory("BuyLand");
   const buyLand = await BuyLand.deploy();
-
   await buyLand.deployed();
 
-  console.log(`Deployed to ${buyLand.address}`);
+  for (const plot of plots) {
+    // The contract stores whole numbers, so half positions are rounded.
+    const tx = await buyLand.addPlot(
+      plot.id,
+      plot.dimension.map(Math.round),
+      plot.position.map(Math.round),
+      hre.ethers.utils.parseEther(plot.price),
+      `plot-${plot.id}`
+    );
+    await tx.wait();
+  }
+
   fs.writeFileSync(
-    "./config.js",
-    `
-  export const landAddress = "${buyLand.address}"
-  export const rpcUrl = "http://127.0.0.1:8545"
-  `
+    path.join(__dirname, "../config.js"),
+    `export const landAddress = "${buyLand.address}";
+export const rpcUrl = "http://127.0.0.1:8545";
+`
   );
+  console.log(`Deployed to ${buyLand.address} with ${plots.length} plots for sale`);
 }
 
-// We recommend this pattern to be able to use async/await everywhere
-// and properly handle errors.
 main().catch((error) => {
   console.error(error);
   process.exitCode = 1;

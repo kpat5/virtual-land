@@ -1,24 +1,28 @@
 [
   {
     "id": "0",
+    "name": "Clock Tower",
     "position": [-2, -2, 1],
     "dimension": [1, 1, 2],
     "price": "1"
   },
   {
     "id": "1",
+    "name": "Corner Market",
     "position": [2, -2, 0.5],
     "dimension": [2, 1, 1],
     "price": "1"
   },
   {
     "id": "2",
+    "name": "Canal Row",
     "position": [-2, 2, 1],
     "dimension": [1, 3, 2],
     "price": "1"
   },
   {
     "id": "3",
+    "name": "Starlight Cinema",
     "position": [2, 2, 1],
     "dimension": [2, 1, 2],
     "price": "1"

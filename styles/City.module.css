@@ -1,0 +1,263 @@
+.page {
+  --ink: #2b2140;
+  --paper: #fff3dc;
+  --red: #e8503a;
+  --teal: #1f7a78;
+  --yellow: #ffd166;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #f7a072;
+  color: var(--ink);
+  font: 17px/1.4 "Pixelify Sans", ui-monospace, monospace;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+.page button,
+.page input {
+  min-height: 44px;
+  padding: 4px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.page button {
+  box-shadow: 3px 3px 0 var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.page button:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+.page button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.page button:focus-visible,
+.page input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 3px;
+}
+.page button[aria-pressed="true"] {
+  background: var(--yellow);
+}
+.page button small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.header {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  pointer-events: none;
+}
+.header h1 {
+  color: #fff;
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 44px;
+  text-shadow: 3px 3px 0 var(--ink);
+}
+
+.wallet {
+  position: relative;
+  pointer-events: auto;
+}
+.page .walletButton {
+  background: var(--teal);
+  color: #fff;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 56px;
+  display: grid;
+  gap: 10px;
+  width: 220px;
+  padding: 12px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+.menu button {
+  text-align: left;
+  line-height: 1.2;
+}
+
+.moods {
+  position: absolute;
+  top: 78px;
+  left: 16px;
+  display: flex;
+}
+.page .moods button {
+  border-right-width: 0;
+  box-shadow: none;
+}
+.page .moods button:last-child {
+  border-right-width: 3px;
+}
+
+.card {
+  position: absolute;
+  z-index: 2;
+  top: 84px;
+  right: 16px;
+  width: min(310px, calc(100% - 32px));
+  padding: 16px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  box-shadow: 5px 5px 0 var(--ink);
+}
+.card h2 {
+  margin-right: 48px;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.card p {
+  margin-bottom: 10px;
+}
+.card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin-bottom: 14px;
+}
+.card dd {
+  font-weight: 600;
+  text-align: right;
+}
+.page .close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 44px;
+  padding: 0;
+  box-shadow: none;
+}
+.page .primary {
+  width: 100%;
+  background: var(--red);
+  color: #fff;
+}
+.sell {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.sell label {
+  flex: 1;
+}
+.page .sell input {
+  display: block;
+  width: 100%;
+}
+.page .sell .primary {
+  flex: 1;
+  width: auto;
+}
+
+.plots {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 46px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+}
+.plots button {
+  text-align: left;
+  line-height: 1.15;
+  pointer-events: auto;
+}
+
+.note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 16px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+
+.toasts {
+  position: absolute;
+  z-index: 4;
+  top: 136px;
+  left: 16px;
+  display: grid;
+  gap: 10px;
+  width: min(320px, calc(100% - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  pointer-events: auto;
+}
+.page .toast button {
+  width: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.success {
+  background: #cfe8b4;
+}
+.error {
+  background: #ffc4b3;
+}
+.info {
+  background: var(--paper);
+}
+
+@media (max-width: 620px) {
+  .header h1 {
+    font-size: 28px;
+  }
+  .card {
+    top: auto;
+    bottom: 60px;
+  }
+  .plots {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    bottom: 60px;
+  }
+  .cardOpen {
+    display: none;
+  }
+}

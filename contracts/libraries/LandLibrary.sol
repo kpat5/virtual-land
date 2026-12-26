@@ -15,6 +15,7 @@ library LandLibrary{
         address payable plotOwner;
         Status status;
         Bids bid;
+        string URI;
     }
 
     struct Bids {

@@ -7,6 +7,7 @@ interface events{
     event nftBought(uint256 _id,address _buyer,address _seller, uint256 _price,string URI);
     event bidPlaced(uint256 _id,address _placedBy, uint256 _bidAmt);
     event priceSet(uint256 _id,address _owner,uint256 _amt);  
+    event saleCancelled(uint256 _id,address _owner);
     event hasPutForBid(uint256 _id,address _owner);  
     event soldForMaxBid(uint256 _id,address _buyer,address _seller,uint256 _amt);
 }
