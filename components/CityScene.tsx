@@ -1,16 +1,15 @@
 import { useEffect, useRef } from "react";
-import { City, createCity, Mood, Sign } from "../lib/city";
+import { City, CityPlot, createCity, Mood } from "../lib/city";
 import styles from "../styles/City.module.css";
 
 type Props = {
-  positions: number[][];
-  signs: Sign[];
+  plots: CityPlot[];
   mood: Mood;
   selected: number;
   onPick: (index: number) => void;
 };
 
-export default function CityScene({ positions, signs, mood, selected, onPick }: Props) {
+export default function CityScene({ plots, mood, selected, onPick }: Props) {
   const sky = useRef<HTMLCanvasElement>(null);
   const scene = useRef<HTMLCanvasElement>(null);
   const city = useRef<City>();
@@ -21,21 +20,18 @@ export default function CityScene({ positions, signs, mood, selected, onPick }: 
     const created = createCity({
       sky: sky.current!,
       scene: scene.current!,
-      positions,
       onPick: (index) => pick.current(index),
     });
     city.current = created;
     return () => created.dispose();
-  }, [positions]);
+  }, []);
 
-  useEffect(() => city.current?.setMood(mood), [mood, positions]);
-  useEffect(() => {
-    city.current?.setSelected(selected);
-  }, [selected, positions]);
+  useEffect(() => city.current?.setMood(mood), [mood]);
+  useEffect(() => city.current?.setSelected(selected), [selected]);
 
-  // The signs array is new on every render, so compare what it says.
-  const signKey = JSON.stringify(signs);
-  useEffect(() => city.current?.setSigns(JSON.parse(signKey)), [signKey, positions]);
+  // The plots array is new on every render, so compare what it says.
+  const key = JSON.stringify(plots);
+  useEffect(() => city.current?.setPlots(JSON.parse(key)), [key]);
 
   return (
     <>

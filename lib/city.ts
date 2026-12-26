@@ -2,24 +2,29 @@
 // 3D island on a second, transparent canvas above it. Both are drawn at a low
 // resolution and scaled up by CSS, which is what makes the pixels.
 import * as T from "three";
+import { Builder, createMaterials, design, Materials, pixelTexture, seededRandom } from "./buildings";
+import { CELL, cellOf } from "./catalog";
 
 export type Mood = "Sunset" | "Day" | "Night";
 export const MOODS: Mood[] = ["Sunset", "Day", "Night"];
 
-export type Sign = { word: string; color: string; ink: string };
+/** What the city shows of a plot: a price tag, or its owner's billboard. */
+export type CityPlot = {
+  kind: number;
+  price?: string;
+  board?: { name: string; message: string; mine: boolean };
+};
 
 export type City = {
   setMood: (mood: Mood) => void;
   setSelected: (index: number) => void;
-  setSigns: (signs: Sign[]) => void;
+  setPlots: (plots: CityPlot[]) => void;
   dispose: () => void;
 };
 
 type Options = {
   sky: HTMLCanvasElement;
   scene: HTMLCanvasElement;
-  /** Each plot's position on the ground, from data.json. */
-  positions: number[][];
   /** Called with a plot's index, or -1 for a click on anything else. */
   onPick: (index: number) => void;
 };
@@ -81,33 +86,7 @@ const PALETTES: Record<Mood, Palette> = {
 };
 
 const INK = "#2b2140";
-const ROADS = [-8, 0, 8];
-const SIGN_W = 46;
-const SIGN_H = 20;
-
-const rgb = (hex: string) =>
-  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-/** The same "random" city on every visit. */
-function seededRandom(seed: number) {
-  let s = seed;
-  return () => (s = (s * 16807) % 2147483647) / 2147483647;
-}
-
-function pixelTexture(
-  w: number,
-  h: number,
-  draw: (g: CanvasRenderingContext2D) => void
-) {
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  draw(canvas.getContext("2d", { willReadFrequently: true })!);
-  const texture = new T.CanvasTexture(canvas);
-  texture.magFilter = texture.minFilter = T.NearestFilter;
-  texture.generateMipmaps = false;
-  return texture;
-}
+const FONT = '400 11px "Pixelify Sans", monospace';
 
 /* ---------- Sky, skyline and sea ---------- */
 
@@ -220,342 +199,481 @@ function createBackdrop(canvas: HTMLCanvasElement) {
   };
 }
 
-/* ---------- The island ---------- */
+/* ---------- Signs ---------- */
 
-function createIsland(positions: number[][]) {
-  const random = seededRandom(11);
-  const city = new T.Group();
-  const flat: Record<string, T.MeshLambertMaterial> = {};
-  /** Materials that light up, with how strongly they do. */
-  const lights: { material: T.MeshLambertMaterial; always: number; strength: number }[] = [];
+// Digits are drawn by hand, because the font's 2 and 5 look alike this small.
+const DIGITS: Record<string, string[]> = {
+  "0": ["####", "#..#", "#..#", "#..#", "#..#", "#..#", "####"],
+  "1": [".##.", "..#.", "..#.", "..#.", "..#.", "..#.", ".###"],
+  "2": ["####", "...#", "...#", "####", "#...", "#...", "####"],
+  "3": ["####", "...#", "...#", ".###", "...#", "...#", "####"],
+  "4": ["#..#", "#..#", "#..#", "####", "...#", "...#", "...#"],
+  "5": ["####", "#...", "#...", "####", "...#", "...#", "####"],
+  "6": ["####", "#...", "#...", "####", "#..#", "#..#", "####"],
+  "7": ["####", "...#", "...#", "..#.", "..#.", "..#.", "..#."],
+  "8": ["####", "#..#", "#..#", "####", "#..#", "#..#", "####"],
+  "9": ["####", "#..#", "#..#", "####", "...#", "...#", "####"],
+  ".": [".", ".", ".", ".", ".", ".", "#"],
+};
 
-  const paint = (color: string) =>
-    (flat[color] = flat[color] || new T.MeshLambertMaterial({ color }));
-
-  const glow = (color: string) => {
-    const material = new T.MeshLambertMaterial({ color, emissive: color });
-    lights.push({ material, always: 0.15, strength: 0.7 });
-    return material;
+const advance = (() => {
+  let g: CanvasRenderingContext2D | undefined;
+  return (letter: string) => {
+    if (DIGITS[letter]) return DIGITS[letter][0].length + 1;
+    g = g || document.createElement("canvas").getContext("2d")!;
+    g.font = FONT;
+    return Math.max(1, Math.ceil(g.measureText(letter).width));
   };
+})();
+const measure = (text: string) =>
+  Array.from(text).reduce((sum, letter) => sum + advance(letter), 0);
 
-  function box(
-    parent: T.Object3D,
-    [w, h, d]: number[],
-    [x, y, z]: number[],
-    material: string | T.Material | T.Material[],
-    castShadow = true
-  ) {
-    const mesh = new T.Mesh(
-      new T.BoxGeometry(w, h, d),
-      typeof material === "string" ? paint(material) : material
-    );
-    mesh.position.set(x, y + h / 2, z);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
-
-  /** A wall with rows of windows. Some of them are lit after dark. */
-  function facade(w: number, h: number, wall: string, trim: string) {
-    const pw = Math.round(w * 9);
-    const ph = Math.round(h * 9);
-    const columns = Math.max(1, Math.floor((pw - 2) / 5));
-    const left = Math.floor((pw - columns * 5 + 2) / 2);
-    const windows: { x: number; y: number; lit: boolean }[] = [];
-    for (let y = 5; y < ph - 5; y += 7) {
-      for (let i = 0; i < columns; i++) {
-        windows.push({ x: left + i * 5, y, lit: random() < 0.6 });
-      }
+/** Writes text in whole pixels: letters start on one, and have no soft edges. */
+function write(g: CanvasRenderingContext2D, text: string, x: number, middle: number, color: string) {
+  const letters = document.createElement("canvas");
+  letters.width = measure(text) + 2;
+  letters.height = 16;
+  const l = letters.getContext("2d", { willReadFrequently: true })!;
+  l.font = FONT;
+  l.fillStyle = color;
+  let at = 0;
+  for (const letter of Array.from(text)) {
+    if (DIGITS[letter]) {
+      DIGITS[letter].forEach((row, j) =>
+        Array.from(row).forEach((cell, i) => cell === "#" && l.fillRect(at + i, 5 + j, 1, 1))
+      );
+    } else {
+      l.fillText(letter, at, 12);
     }
-    const map = pixelTexture(pw, ph, (g) => {
-      g.fillStyle = wall;
-      g.fillRect(0, 0, pw, ph);
-      g.fillStyle = trim;
-      g.fillRect(0, 0, pw, 2);
-      g.fillRect(0, ph - 2, pw, 2);
-      g.globalAlpha = 0.18;
-      for (let i = 0; i < (pw * ph) / 40; i++) {
-        g.fillRect(Math.floor(random() * pw), Math.floor(random() * ph), 2, 1);
-      }
-      g.globalAlpha = 1;
-      for (const { x, y } of windows) {
-        g.fillStyle = "#4d6f8c";
-        g.fillRect(x, y, 3, 4);
-        g.fillStyle = "#b9dbe2";
-        g.fillRect(x, y, 1, 2);
-        g.fillStyle = trim;
-        g.fillRect(x - 1, y + 4, 5, 1);
-      }
-    });
-    const emissiveMap = pixelTexture(pw, ph, (g) => {
-      g.fillStyle = "#000";
-      g.fillRect(0, 0, pw, ph);
-      windows.forEach(({ x, y, lit }, i) => {
-        if (!lit) return;
-        g.fillStyle = i % 4 ? "#ffc861" : "#ffe9a8";
-        g.fillRect(x, y, 3, 4);
-      });
-    });
-    const material = new T.MeshLambertMaterial({ map, emissiveMap, emissive: "#ffffff" });
-    lights.push({ material, always: 0, strength: 1 });
-    return material;
+    at += advance(letter);
   }
-
-  function building(
-    parent: T.Object3D,
-    [w, h, d]: number[],
-    [x, y, z]: number[],
-    [wall, trim, roof]: string[]
-  ) {
-    const front = facade(w, h, wall, trim);
-    const side = facade(d, h, wall, trim);
-    const top = paint(roof);
-    box(parent, [w, h, d], [x, y, z], [side, side, top, top, front, front]);
-    box(parent, [w + 0.16, 0.16, d + 0.16], [x, y + h, z], trim);
-    box(parent, [w - 0.2, 0.05, d - 0.2], [x, y + h + 0.14, z], roof);
-  }
-
-  function clockTower(g: T.Group) {
-    building(g, [2, 4.6, 2], [0, 0, 0], ["#c96f52", "#f2dcb8", "#7d3f3c"]);
-    building(g, [1.7, 1.5, 1.7], [0, 4.75, 0], ["#e0906a", "#f2dcb8", "#7d3f3c"]);
-    for (let side = 0; side < 4; side++) {
-      const face = new T.Group();
-      face.rotation.y = (side * Math.PI) / 2;
-      box(face, [1, 1, 0.06], [0, 5, 0.87], glow("#fff3c8"));
-      box(face, [0.1, 0.4, 0.1], [0, 5.5, 0.9], INK);
-      box(face, [0.35, 0.1, 0.1], [0.12, 5.45, 0.9], INK);
-      g.add(face);
-    }
-    for (let k = 0; k < 5; k++) {
-      const w = 1.9 - k * 0.38;
-      box(g, [w, 0.34, w], [0, 6.4 + k * 0.34, 0], "#2f7f7c");
-    }
-    box(g, [0.08, 0.9, 0.08], [0, 8.1, 0], "#f2dcb8");
-    return 9.6;
-  }
-
-  function cornerMarket(g: T.Group) {
-    building(g, [4, 2, 2.4], [0, 0, 0], ["#f0c070", "#fff0cf", "#b9684a"]);
-    for (let k = 0; k < 10; k++) {
-      box(g, [0.4, 0.12, 0.8], [-1.8 + k * 0.4, 1.05, 1.55], k % 2 ? "#fff3dc" : "#e8503a");
-    }
-    ["#e8503a", "#f5a33b", "#74b055", "#ffd166", "#c94f6d"].forEach((fruit, k) => {
-      box(g, [0.6, 0.35, 0.45], [-1.6 + k * 0.8, 0, 1.6], "#8a5a40");
-      box(g, [0.5, 0.14, 0.35], [-1.6 + k * 0.8, 0.35, 1.6], fruit);
-    });
-    box(g, [2.4, 0.7, 0.15], [0, 2.3, 0.9], glow("#ff8a5c"));
-    box(g, [0.9, 0.6, 0.9], [-1.2, 2.15, -0.4], "#9aa3ad");
-    box(g, [1, 0.9, 1], [1.2, 2.15, -0.4], "#8a5a40");
-    return 4.2;
-  }
-
-  function canalRow(g: T.Group) {
-    const houses: [string, number][] = [
-      ["#d9695f", 3.6],
-      ["#f2b35e", 4.2],
-      ["#5fa8a0", 3.4],
-      ["#e8dcc0", 4.5],
-      ["#c4788f", 3.8],
-    ];
-    houses.forEach(([wall, h], k) => {
-      const z = -2.2 + k * 1.1;
-      building(g, [2, h, 1.08], [0, 0, z], [wall, "#fff0d6", "#6d4552"]);
-      for (let j = 0; j < 3; j++) {
-        box(g, [2 - j * 0.05, 0.22, 0.9 - j * 0.3], [0, h + 0.15 + j * 0.22, z], "#8a4a4c");
-      }
-      box(g, [0.06, 0.7, 0.35], [1.02, 0, z + 0.2], "#4a3148");
-    });
-    return 6;
-  }
-
-  function starlightCinema(g: T.Group) {
-    building(g, [4, 3.4, 2.4], [0, 0, 0], ["#35707f", "#f3d9a4", "#24475a"]);
-    box(g, [1, 5, 0.5], [-1.2, 0, 1.3], "#c23f4a");
-    for (let k = 0; k < 5; k++) {
-      box(g, [0.55, 0.55, 0.08], [-1.2, 0.95 + k * 0.78, 1.58], glow(k % 2 ? "#ffd166" : "#fff3c8"));
-    }
-    box(g, [2.6, 0.35, 1], [0.55, 1.25, 1.6], "#c23f4a");
-    box(g, [2.4, 0.2, 0.06], [0.55, 1.32, 2.12], glow("#ffe9a8"));
-    for (let k = 0; k < 3; k++) {
-      box(g, [0.6, 0.9, 0.06], [-0.2 + k * 0.8, 0.15, 1.23], glow("#ffb45e"));
-    }
-    box(g, [1.2, 0.5, 1], [1, 3.55, -0.3], "#9aa3ad");
-    return 6.2;
-  }
-
-  function tree([x, z]: number[], size: number, leaves = "#4f8f4a") {
-    box(city, [0.16, 0.5 * size, 0.16], [x, 0.1, z], "#6d4a3a");
-    box(city, [0.8 * size, 0.6 * size, 0.8 * size], [x, 0.1 + 0.45 * size, z], leaves);
-    box(city, [0.5 * size, 0.4 * size, 0.5 * size], [x, 0.1 + 1.05 * size, z], "#74b055");
-  }
-
-  function lamp(x: number, z: number) {
-    box(city, [0.08, 1.1, 0.08], [x, 0.1, z], "#3a3350");
-    box(city, [0.24, 0.2, 0.24], [x, 1.2, z], glow("#ffd98a"));
-  }
-
-  // Ground, roads and pavements
-  box(city, [20.6, 0.9, 20.6], [0, -1.1, 0], "#8b6a5c");
-  box(city, [21, 0.25, 21], [0, -0.25, 0], "#d9c3a0");
-  box(city, [19.6, 0.06, 19.6], [0, 0, 0], "#7fae62", false);
-  for (const road of ROADS) {
-    box(city, [19.6, 0.05, 1.8], [0, 0.05, road], "#59576b", false);
-    box(city, [1.8, 0.052, 19.6], [road, 0.05, 0], "#59576b", false);
-    for (let i = -9; i < 10; i += 1.4) {
-      if (ROADS.some((crossing) => Math.abs(crossing - i) < 1.1)) continue;
-      box(city, [0.6, 0.02, 0.1], [i, 0.1, road], "#f3dfa8", false);
-      box(city, [0.1, 0.02, 0.6], [road, 0.1, i], "#f3dfa8", false);
-    }
-  }
-  for (const x of [-4, 4]) {
-    for (const z of [-4, 4]) box(city, [6.1, 0.14, 6.1], [x, 0.02, z], "#cdb99a");
-  }
-  for (const side of [-1.25, 1.25]) {
-    for (let i = -0.6; i <= 0.7; i += 0.3) {
-      box(city, [0.14, 0.02, 0.4], [i, 0.11, side], "#f5ead2", false);
-      box(city, [0.4, 0.02, 0.14], [side, 0.11, i], "#f5ead2", false);
-    }
-  }
-
-  // The plots. Any added to data.json after the first four get a plain tower.
-  const designs = [clockTower, cornerMarket, canalRow, starlightCinema];
-  const plots = positions.map(([x, z], i) => {
-    const group = new T.Group();
-    group.position.set(x * 2, 0.16, z * 2);
-    let signHeight = 5;
-    if (designs[i]) signHeight = designs[i](group);
-    else building(group, [2, 3, 2], [0, 0, 0], ["#8c9fc0", "#eef0ea", "#4c5a80"]);
-    group.traverse((o) => (o.userData.plot = i));
-    city.add(group);
-    const sign = new T.Sprite(new T.SpriteMaterial({ depthTest: false, transparent: true }));
-    sign.userData.plot = i;
-    sign.visible = false;
-    group.add(sign);
-    return { group, sign, signHeight };
-  });
-
-  // Neighbours: scenery that is not for sale
-  const paints = [
-    ["#e7b08a", "#fff0d6", "#8a4a4c"],
-    ["#7fb0b5", "#f3ead2", "#3f6470"],
-    ["#d98a7a", "#ffe9c8", "#6d4552"],
-    ["#efd9a7", "#fffaf0", "#a8654a"],
-    ["#8c9fc0", "#eef0ea", "#4c5a80"],
-    ["#c9788a", "#ffe6d8", "#6b3f58"],
-  ];
-  [
-    [-5.9, -5.9, 1.6, 1.6, 2.4],
-    [-2.2, -6, 1.5, 1.4, 1.8],
-    [-6.1, -2.2, 1.4, 1.5, 3],
-    [6.1, -6, 1.5, 1.5, 3.6],
-    [2.2, -6.1, 1.6, 1.3, 2.6],
-    [4.2, -6.1, 1.4, 1.3, 1.8],
-    [-6.2, 6.1, 1.4, 1.4, 2.2],
-    [-6.2, 3.6, 1.3, 2, 2.8],
-  ].forEach(([x, z, w, d, h], i) => {
-    building(city, [w, h, d], [x, 0.16, z], paints[i % paints.length]);
-    if (i % 2) box(city, [0.4, 0.4, 0.4], [x + 0.2, h + 0.31, z], "#9aa3ad");
-  });
-
-  [
-    [-1.6, -2], [-1.7, 1.6], [1.7, 1.6], [1.6, -1.7], [6.4, -1.8], [6.4, 1.8],
-    [3.4, 6.3], [4.7, 6.4], [2, 6.3], [-2, 6.3], [-3.8, 6.4], [-2, -4.2],
-  ].forEach((at, i) => tree(at, 0.8 + random() * 0.35, i % 4 === 2 ? "#e58a5a" : undefined));
-  for (const edge of [-9.4, 9.4]) {
-    for (let i = -6; i < 7; i += 2.2) {
-      tree([edge, i], 0.7 + random() * 0.3);
-      tree([i, edge], 0.7 + random() * 0.3);
-    }
-  }
-  for (const side of [-1.15, 1.15]) {
-    for (const along of [-6, -3.4, 3.4, 6]) lamp(side, along);
-    for (const along of [-5, 5]) lamp(along, side);
-  }
-
-  const cars = ["#e8503a", "#ffd166", "#5fa8a0", "#fff3dc", "#c4788f", "#4c7fb0"].map((color) => {
-    const car = new T.Group();
-    box(car, [0.95, 0.3, 0.5], [0, 0.12, 0], color);
-    box(car, [0.5, 0.25, 0.44], [-0.05, 0.42, 0], "#b9dbe2");
-    for (const x of [-0.3, 0.3]) box(car, [0.2, 0.2, 0.56], [x, 0.04, 0], INK);
-    box(car, [0.05, 0.12, 0.4], [0.48, 0.2, 0], glow("#ffe9a8"));
-    city.add(car);
-    return car;
-  });
-
-  const boat = new T.Group();
-  box(boat, [1.6, 0.4, 0.8], [0, 0, 0], "#fff3dc");
-  box(boat, [0.7, 0.5, 0.6], [-0.2, 0.4, 0], "#e8503a");
-  box(boat, [0.08, 1.2, 0.08], [0.4, 0.4, 0], "#6d4a3a");
-  boat.rotation.y = Math.PI / 2;
-  city.add(boat);
-
-  // The glowing edge around the plot under the pointer, or the chosen one
-  const outline = new T.Group();
-  const edge = glow("#ffd166");
-  for (const s of [-3.05, 3.05]) {
-    box(outline, [6.3, 0.1, 0.18], [0, 0.16, s], edge, false);
-    box(outline, [0.18, 0.1, 6.3], [s, 0.16, 0], edge, false);
-  }
-  city.add(outline);
-
-  function animate(time: number, active: number) {
-    cars.forEach((car, i) => {
-      const road = ROADS[i % 3];
-      const way = i % 2 ? 1 : -1;
-      const along = (((time * (1.1 + i * 0.13) + i * 5) % 19) - 9.5) * way;
-      if (i < 3) {
-        car.position.set(along, 0.1, road + way * 0.42);
-        car.rotation.y = way > 0 ? 0 : Math.PI;
-      } else {
-        car.position.set(road - way * 0.42, 0.1, along);
-        car.rotation.y = (-way * Math.PI) / 2;
-      }
-    });
-    boat.position.set(13.5, -1 + Math.sin(time * 1.5) * 0.08, Math.sin(time * 0.12) * 9);
-    plots.forEach(({ sign, signHeight }, i) => {
-      sign.position.set(0, signHeight + Math.round(Math.sin(time * 2 + i) * 2) * 0.08, 0);
-    });
-    outline.visible = active >= 0;
-    if (active >= 0) {
-      const { x, z } = plots[active].group.position;
-      outline.position.set(x, 0, z);
-    }
-  }
-
-  return { city, plots, lights, animate };
+  const image = l.getImageData(0, 0, letters.width, 16);
+  for (let i = 3; i < image.data.length; i += 4) image.data[i] = image.data[i] > 120 ? 255 : 0;
+  l.putImageData(image, 0, 0);
+  g.drawImage(letters, x, middle - 8);
 }
 
-/** A small signboard with crisp letters, one texture pixel per screen pixel. */
-function signTexture({ word, color, ink }: Sign) {
-  return pixelTexture(SIGN_W, SIGN_H, (g) => {
-    g.font = '700 12px "Pixelify Sans", monospace';
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText(word, SIGN_W / 2, 8.5);
-    const image = g.getImageData(0, 0, SIGN_W, SIGN_H);
-    const [frame, fill, text] = [INK, color, ink].map(rgb);
-    for (let y = 0; y < SIGN_H; y++) {
-      for (let x = 0; x < SIGN_W; x++) {
-        const at = (y * SIGN_W + x) * 4;
-        const isText = image.data[at + 3] > 110;
-        const isPost = y > 15;
-        const isFrame = x < 2 || x >= SIGN_W - 2 || y < 2 || y > 13;
-        const empty = isPost && (x < 20 || x > 25);
-        const c = isPost || isFrame ? frame : isText ? text : fill;
-        image.data.set([c[0], c[1], c[2], empty ? 0 : 255], at);
-      }
+function fit(text: string, width: number) {
+  if (measure(text) <= width) return text;
+  const letters = Array.from(text);
+  while (letters.length && measure(letters.join("") + "..") > width) letters.pop();
+  return letters.join("") + "..";
+}
+
+/** Breaks a message into lines, splitting words that are wider than a line. */
+function wrap(text: string, width: number) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const longer = line ? `${line} ${word}` : word;
+    if (measure(longer) <= width) {
+      line = longer;
+      continue;
     }
-    g.putImageData(image, 0, 0);
+    if (line) lines.push(line);
+    line = "";
+    for (const letter of Array.from(word)) {
+      if (measure(line + letter) > width) {
+        lines.push(line);
+        line = "";
+      }
+      line += letter;
+    }
+  }
+  return line ? [...lines, line] : lines;
+}
+
+const even = (n: number) => Math.ceil(n / 2) * 2;
+const POST = 6;
+
+/** A framed panel on a post. */
+function panel(w: number, h: number, frame: string, fill: string, draw: (g: CanvasRenderingContext2D) => void) {
+  return pixelTexture(w, h + POST, (g) => {
+    g.fillStyle = INK;
+    g.fillRect(w / 2 - 2, h, 4, POST);
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = frame;
+    g.fillRect(1, 1, w - 2, h - 2);
+    g.fillStyle = fill;
+    g.fillRect(3, 3, w - 6, h - 6);
+    draw(g);
   });
+}
+
+/** A small red price tag on a thin post. */
+function tag(w: number, draw: (g: CanvasRenderingContext2D) => void) {
+  return pixelTexture(w, 18, (g) => {
+    g.fillStyle = INK;
+    g.fillRect(w / 2 - 1, 13, 2, 5);
+    g.fillRect(0, 0, w, 13);
+    g.fillStyle = "#c93a26";
+    g.fillRect(1, 1, w - 2, 11);
+    draw(g);
+  });
+}
+
+const SCREEN = "#241b3d";
+const TICKER_W = 56;
+const TICKER_H = 12;
+const FULL_W = 136;
+
+function newSprite() {
+  const sprite = new T.Sprite(new T.SpriteMaterial({ depthTest: false, transparent: true }));
+  sprite.visible = false;
+  return sprite;
+}
+
+function setTexture(sprite: T.Sprite, map: T.Texture | null) {
+  sprite.material.map?.dispose();
+  sprite.material.map = map;
+  sprite.material.needsUpdate = true;
+}
+
+const sizeOf = (sprite: T.Sprite) => {
+  const image = sprite.material.map?.image as HTMLCanvasElement | undefined;
+  return { w: image?.width ?? 0, h: image?.height ?? 0 };
+};
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * Whether two signs share more than a fifth of the smaller one, after moving
+ * them closer by `gap` pixels.
+ */
+function covers(a: Box, b: Box, gap: number) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + gap;
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) + gap;
+  return w > 0 && h > 0 && w * h > 0.2 * Math.min(a.w * a.h, b.w * b.h);
+}
+
+/**
+ * One plot's sign. For sale it is a price tag. Once owned it is a billboard
+ * with the owner's name and their message running underneath, which opens up to
+ * show the whole message while the plot is chosen or pointed at.
+ */
+class Sign {
+  readonly small = newSprite();
+  readonly full = newSprite();
+  readonly ticker = newSprite();
+  private shown = "";
+  private isBoard = false;
+  private tickerLength = 1;
+
+  constructor(index: number) {
+    for (const sprite of this.sprites) sprite.userData.plot = index;
+  }
+
+  get sprites() {
+    return [this.small, this.full, this.ticker];
+  }
+
+  update(plot: CityPlot, force = false) {
+    const key = JSON.stringify([plot.price, plot.board]);
+    if (key === this.shown && !force) return;
+    this.shown = key;
+    this.isBoard = !!plot.board;
+    if (!plot.board) {
+      const text = plot.price ?? "";
+      const w = even(measure(text) + 8);
+      setTexture(this.small, tag(w, (g) => write(g, text, 4, 6, "#ffffff")));
+      return;
+    }
+    const { name, message, mine } = plot.board;
+    const frame = mine ? "#ffd166" : "#5fa8a0";
+    const w = TICKER_W + 6;
+    setTexture(
+      this.small,
+      panel(w, 30, frame, SCREEN, (g) => {
+        const label = fit(name, TICKER_W - 4);
+        write(g, label, Math.round((w - measure(label)) / 2), 9, "#ffd166");
+      })
+    );
+    this.tickerLength = measure(message) + 28;
+    const ticker = pixelTexture(this.tickerLength, TICKER_H, (g) => {
+      g.fillStyle = "#3a2d5c";
+      g.fillRect(0, 0, this.tickerLength, TICKER_H);
+      write(g, message, 4, 6, "#fff3dc");
+    });
+    ticker.wrapS = T.RepeatWrapping;
+    ticker.repeat.x = TICKER_W / this.tickerLength;
+    setTexture(this.ticker, ticker);
+
+    const lines = wrap(message, FULL_W - 14);
+    const h = even(24 + lines.length * 12);
+    setTexture(
+      this.full,
+      panel(FULL_W, h, frame, SCREEN, (g) => {
+        write(g, fit(name, FULL_W - 14), 7, 11, "#ffd166");
+        lines.forEach((line, i) => write(g, line, 7, 25 + i * 12, "#fff3dc"));
+      })
+    );
+  }
+
+  /**
+   * Puts the sign on top of `foot`, lined up with the screen's pixels. It stays
+   * hidden where it would cover one of the signs already `placed`.
+   */
+  place(foot: T.Vector3, view: View, time: number, active: boolean, order: number, placed: Box[]) {
+    const open = active && this.isBoard;
+
+    const at = foot.clone().project(view.camera);
+    let x = Math.round(((at.x + 1) / 2) * view.w);
+    let y = Math.round(((at.y + 1) / 2) * view.h);
+    const main = open ? this.full : this.small;
+    const { w, h } = sizeOf(main);
+    // The tallest towers would push their signs off the top.
+    y = Math.min(view.h - h, y);
+    if (open) {
+      // An opened billboard stays on screen, below the page's header.
+      x = Math.min(view.w - w / 2 - 4, Math.max(w / 2 + 4, x));
+      y = Math.min(view.h - h - view.header, Math.max(4, y));
+    }
+    const box = { x: x - w / 2, y, w, h };
+    if (!active && placed.some((other) => covers(box, other, view.gap))) return this.hide();
+    placed.push(box);
+    this.small.visible = !open;
+    this.ticker.visible = this.isBoard && !open;
+    this.full.visible = open;
+    if (!this.isBoard) y += Math.round(Math.sin(time * 2 + foot.x + foot.z) + 1);
+
+    const put = (sprite: T.Sprite, px: number, py: number, sw: number, sh: number, rank: number) => {
+      sprite.position.set((px / view.w) * 2 - 1, (py / view.h) * 2 - 1, at.z).unproject(view.camera);
+      sprite.scale.set(sw * view.unit, sh * view.unit, 1);
+      sprite.renderOrder = rank;
+    };
+    const rank = active ? 100000 : order * 2;
+    put(main, x, y + h / 2, w, h, rank);
+    if (this.ticker.visible) {
+      put(this.ticker, x, y + POST + 4 + TICKER_H / 2, TICKER_W, TICKER_H, rank + 1);
+      this.ticker.material.map!.offset.x = (Math.floor(time * 16) % this.tickerLength) / this.tickerLength;
+    }
+  }
+
+  hide() {
+    for (const sprite of this.sprites) sprite.visible = false;
+  }
+
+  dispose() {
+    for (const sprite of this.sprites) {
+      sprite.removeFromParent();
+      setTexture(sprite, null);
+      sprite.material.dispose();
+    }
+  }
+}
+
+/** The drawing's size in pixels, and how many city units one pixel covers. */
+type View = {
+  camera: T.Camera;
+  w: number;
+  h: number;
+  unit: number;
+  /** The height of the page's header. */
+  header: number;
+  /** Extra room between signs, so that they don't bury a city seen from afar. */
+  gap: number;
+};
+
+/* ---------- The island ---------- */
+
+const GROUND = 0.16;
+const RISE_SECONDS = 1.1;
+
+/** A plot's share of the island: ground, a road on each side, and pavement. */
+function landUnder(materials: Materials) {
+  const b = new Builder(materials);
+  const road = CELL / 2;
+  b.box([10.5, 0.9, 10.5], [0, -1.15, 0], "#8b6a5c");
+  b.box([10.9, 0.3, 10.9], [0, -0.25, 0], "#d9c3a0");
+  // Neighbours share these roads, so they are drawn twice in the same place.
+  for (const side of [-road, road]) {
+    b.box([9.8, 0.05, 1.8], [0, 0.05, side], "#59576b");
+    b.box([1.8, 0.05, 9.8], [side, 0.05, 0], "#59576b");
+    for (let i = -2.1; i < 2.8; i += 1.4) {
+      b.box([0.6, 0.02, 0.1], [i, 0.1, side], "#f3dfa8");
+      b.box([0.1, 0.02, 0.6], [side, 0.1, i], "#f3dfa8");
+    }
+  }
+  b.box([6.1, 0.14, 6.1], [0, 0.02, 0], "#cdb99a");
+  for (const s of [-2.95, 2.95]) {
+    b.box([0.08, 1.1, 0.08], [s, 0.1, -s], "#3a3350");
+    b.glow([0.24, 0.2, 0.24], [s, 1.2, -s], "#ffd98a");
+  }
+  return b.finish();
+}
+
+type Plot = {
+  kind: number;
+  x: number;
+  z: number;
+  group: T.Group;
+  building: T.Group;
+  builder: Builder;
+  sign: Sign;
+  signHeight: number;
+  /** When the building started to rise, or -1 if it was always there. */
+  born: number;
+  /** Its height now, from 0 to 1. It ducks when it hides the chosen plot. */
+  height: number;
+};
+
+function createIsland(materials: Materials) {
+  const city = new T.Group();
+  const plots: Plot[] = [];
+
+  function addPlot(index: number, kind: number, born: number) {
+    const { x, z } = cellOf(index);
+    const group = landUnder(materials);
+    const builder = new Builder(materials);
+    const signHeight = design(kind, builder);
+    const building = builder.finish();
+    building.position.y = GROUND;
+    group.add(building);
+    group.position.set(x, 0, z);
+    group.traverse((o) => (o.userData.plot = index));
+    const sign = new Sign(index);
+    city.add(group, ...sign.sprites);
+    plots.push({ kind, x, z, group, building, builder, sign, signHeight, born, height: 1 });
+  }
+
+  function clear() {
+    for (const { group, sign } of plots) {
+      sign.dispose();
+      group.removeFromParent();
+      group.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
+    }
+    plots.length = 0;
+  }
+
+  function vehicle(draw: (b: Builder) => void) {
+    const b = new Builder(materials);
+    draw(b);
+    const object = b.finish();
+    object.visible = false;
+    city.add(object);
+    return object;
+  }
+
+  // Each car drives around a block of plots that every city has.
+  const inner = CELL / 2;
+  const outer = inner + CELL;
+  const routes = [
+    [-inner, -inner, inner, inner],
+    [-outer, -outer, outer, outer],
+    [-outer, -inner, inner, outer],
+    [-inner, -outer, outer, inner],
+  ];
+  const cars = ["#e8503a", "#ffd166", "#5fa8a0", "#fff3dc", "#c4788f", "#4c7fb0", "#f5a33b", "#74b055"].map(
+    (color) =>
+      vehicle((b) => {
+        b.box([0.95, 0.3, 0.5], [0, 0.12, 0], color);
+        b.box([0.5, 0.25, 0.44], [-0.05, 0.42, 0], "#b9dbe2");
+        for (const x of [-0.3, 0.3]) b.box([0.2, 0.2, 0.56], [x, 0.04, 0], INK);
+        b.glow([0.05, 0.12, 0.4], [0.48, 0.2, 0], "#ffe9a8");
+      })
+  );
+  function drive(car: T.Object3D, i: number, time: number) {
+    const way = i % 2 ? 1 : -1;
+    const lane = way * 0.42;
+    const [x0, z0, x1, z1] = routes[i % routes.length].map((v, side) => v + (side < 2 ? lane : -lane));
+    const w = x1 - x0;
+    const d = z1 - z0;
+    const loop = 2 * (w + d);
+    let t = (time * (1.3 + (i % 3) * 0.25) + i * 11) % loop;
+    if (way < 0) t = loop - t;
+    let turn = 0;
+    if (t < w) car.position.set(x0 + t, 0.1, z0);
+    else if (t < w + d) {
+      car.position.set(x1, 0.1, z0 + t - w);
+      turn = -Math.PI / 2;
+    } else if (t < 2 * w + d) {
+      car.position.set(x1 - (t - w - d), 0.1, z1);
+      turn = Math.PI;
+    } else {
+      car.position.set(x0, 0.1, z1 - (t - 2 * w - d));
+      turn = Math.PI / 2;
+    }
+    car.rotation.y = turn + (way < 0 ? Math.PI : 0);
+  }
+
+  const boat = vehicle((b) => {
+    b.box([1.6, 0.4, 0.8], [0, 0, 0], "#fff3dc");
+    b.box([0.7, 0.5, 0.6], [-0.2, 0.4, 0], "#e8503a");
+    b.box([0.08, 1.2, 0.08], [0.4, 0.4, 0], "#6d4a3a");
+  });
+
+  // The glowing edge around the plot under the pointer, or the chosen one
+  const outline = vehicle((b) => {
+    for (const s of [-3.05, 3.05]) {
+      b.glow([6.3, 0.1, 0.18], [0, GROUND, s], "#ffd166");
+      b.glow([0.18, 0.1, 6.3], [s, GROUND, 0], "#ffd166");
+    }
+  });
+
+  function bounds() {
+    const xs = plots.map((p) => p.x);
+    const zs = plots.map((p) => p.z);
+    const box = { x0: Math.min(0, ...xs), x1: Math.max(0, ...xs), z0: Math.min(0, ...zs), z1: Math.max(0, ...zs) };
+    return {
+      x: (box.x0 + box.x1) / 2,
+      z: (box.z0 + box.z1) / 2,
+      w: box.x1 - box.x0 + CELL,
+      d: box.z1 - box.z0 + CELL,
+    };
+  }
+
+  /** Whether a plot stands between the camera and the chosen one. */
+  function blocks(plot: Plot, chosen: Plot, angle: number) {
+    const dx = plot.x - chosen.x;
+    const dz = plot.z - chosen.z;
+    const nearer = dx * Math.sin(angle) + dz * Math.cos(angle);
+    const aside = Math.abs(dx * Math.cos(angle) - dz * Math.sin(angle));
+    return nearer > 1 && nearer < CELL * 2.2 && aside < CELL * 0.8;
+  }
+
+  function animate(time: number, seconds: number, active: number, selected: number, angle: number) {
+    cars.forEach((car, i) => {
+      car.visible = plots.length >= 9;
+      drive(car, i, time);
+    });
+    const { x, z, w, d } = bounds();
+    // The boat sails back and forth on the near side. Behind the city is sky.
+    const a = Math.PI / 2 - angle + Math.sin(time * 0.06) * 1.2;
+    const way = Math.cos(time * 0.06) < 0 ? Math.PI : 0;
+    boat.visible = plots.length > 0;
+    boat.position.set(
+      x + Math.cos(a) * (w * 0.72 + 3),
+      -1 + Math.sin(time * 1.5) * 0.08,
+      z + Math.sin(a) * (d * 0.72 + 3)
+    );
+    boat.rotation.y = -a - Math.PI / 2 + way;
+    for (const plot of plots) {
+      const t = plot.born < 0 ? 1 : Math.min(1, (time - plot.born) / RISE_SECONDS);
+      const visited = plots[selected];
+      const height = visited && blocks(plot, visited, angle) ? 0.2 : 1;
+      plot.height += (height - plot.height) * (seconds ? 1 - Math.exp(-seconds * 7) : 1);
+      plot.building.scale.y = Math.max(0.01, (1 - (1 - t) ** 3) * plot.height);
+      plot.builder.movers.forEach(({ object, move }) => move(object, time));
+    }
+    const chosen = plots[active];
+    outline.visible = !!chosen;
+    if (chosen) outline.position.set(chosen.x, 0, chosen.z);
+  }
+
+  const isBuilt = (plot: Plot, time: number) => plot.born < 0 || time - plot.born > RISE_SECONDS;
+
+  return { city, plots, addPlot, clear, bounds, animate, isBuilt };
 }
 
 /* ---------- Camera, input and drawing ---------- */
 
-export function createCity({ sky, scene: canvas, positions, onPick }: Options): City {
+const LOOK_DOWN = Math.atan2(27, 40);
+
+export function createCity({ sky, scene: canvas, onPick }: Options): City {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const paintBackdrop = createBackdrop(sky);
-  const { city, plots, lights, animate } = createIsland(positions);
+  const materials = createMaterials();
+  const { city, plots, addPlot, clear, bounds, animate, isBuilt } = createIsland(materials);
 
   const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: false });
   renderer.setPixelRatio(1);
@@ -565,63 +683,89 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
   const scene = new T.Scene();
   const ambient = new T.AmbientLight();
   const sun = new T.DirectionalLight();
-  sun.position.set(-9, 15, 7);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.002;
-  Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15 });
-  scene.add(ambient, sun, city);
+  scene.add(ambient, sun, sun.target, city);
 
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 120);
+  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+  const view: View = { camera, w: 1, h: 1, unit: 1, header: 0, gap: 0 };
   let mood: Mood = "Sunset";
   let selected = -1;
   let hovered = -1;
   let angle = Math.PI / 4;
   let zoom = 1;
-  /** The size of one drawn pixel, in the city's units. */
-  const pixel = new T.Vector2();
+  let now = 0;
+  const pan = new T.Vector2();
+  /** Where the camera looks, and half the height that it sees. */
+  const look = { x: 0, y: 3, z: 0, half: 16 };
+  let settled = false;
 
-  function updateCamera() {
-    const aspect = canvas.clientWidth / canvas.clientHeight;
-    const half = Math.max(10.9, 14.8 / aspect) / zoom;
-    Object.assign(camera, {
-      left: -half * aspect,
-      right: half * aspect,
-      top: half,
-      bottom: -half,
-    });
-    camera.position.set(Math.sin(angle) * 40, 27, Math.cos(angle) * 40);
-    camera.lookAt(0, aspect < 0.8 ? 1 : 2.1, 0);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    // Signs keep the same size on screen at every zoom level.
-    pixel.set((2 * half * aspect) / canvas.width, (2 * half) / canvas.height);
-    plots.forEach(({ sign }) => sign.scale.set(SIGN_W * pixel.x, SIGN_H * pixel.y, 1));
+  /** The whole city, or a close look at the chosen plot. */
+  function goal() {
+    const aspect = canvas.clientWidth / canvas.clientHeight || 1;
+    const plot = plots[selected];
+    let to;
+    if (plot) {
+      const half = Math.max(9, plot.signHeight * 0.62 + 4.5, 7 / aspect);
+      // On a phone the plot's card covers the lower half of the screen.
+      to = { x: plot.x, y: plot.signHeight * 0.45 - (aspect < 0.8 ? half * 0.6 : 0), z: plot.z, half };
+    } else {
+      const { x, z, w, d } = bounds();
+      const reach = (w + d) * 0.354 + 1.5;
+      to = { x, y: 1, z, half: Math.min(aspect < 0.8 ? 40 : 24, Math.max((reach / aspect) * (aspect < 0.8 ? 0.75 : 1), reach * 0.56 + 4.8)) };
+    }
+    return { x: to.x + pan.x, y: to.y, z: to.z + pan.y, half: to.half / zoom };
   }
 
-  /** Lines each sign up with the pixel grid, so its letters stay whole. */
-  function snapSigns() {
-    const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-    const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-    plots.forEach(({ group, sign }) => {
-      const at = sign.position.clone().add(group.position).project(camera);
-      const x = ((at.x + 1) / 2) * canvas.width;
-      const y = ((at.y + 1) / 2) * canvas.height;
-      sign.position
-        .addScaledVector(right, (Math.round(x) - x) * pixel.x)
-        .addScaledVector(up, (Math.round(y) - y) * pixel.y);
-    });
+  function moveCamera(seconds: number) {
+    const to = goal();
+    const step = still ? 1 : 1 - Math.exp(-seconds * 7);
+    let left = 0;
+    for (const key of ["x", "y", "z", "half"] as const) {
+      const gap = to[key] - look[key];
+      look[key] += Math.abs(gap) < 0.01 ? gap : gap * step;
+      left = Math.max(left, Math.abs(to[key] - look[key]));
+    }
+    settled = left === 0;
+    updateCamera();
+  }
+
+  function updateCamera() {
+    const aspect = canvas.clientWidth / canvas.clientHeight || 1;
+    const { x, y, z, half } = look;
+    Object.assign(camera, { left: -half * aspect, right: half * aspect, top: half, bottom: -half });
+    const far = 120;
+    camera.position.set(
+      x + Math.sin(angle) * Math.cos(LOOK_DOWN) * far,
+      y + Math.sin(LOOK_DOWN) * far,
+      z + Math.cos(angle) * Math.cos(LOOK_DOWN) * far
+    );
+    camera.lookAt(x, y, z);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    view.unit = (2 * half) / view.h;
+    view.gap = Math.max(0, (view.unit - 0.15) * 260);
+
+    // Shadows only need to cover what the camera sees.
+    const reach = Math.min(70, half * Math.max(1.8, aspect * 1.3) + 8);
+    sun.position.set(x - 45, 75, z + 35);
+    sun.target.position.set(x, 0, z);
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: 220 });
+    sun.shadow.camera.updateProjectionMatrix();
   }
 
   function resize() {
     if (!canvas.clientWidth || !canvas.clientHeight) return;
     const scale = canvas.clientWidth > 1100 ? 3 : 2;
-    const w = Math.ceil(canvas.clientWidth / scale);
-    const h = Math.ceil(canvas.clientHeight / scale);
-    sky.width = w;
-    sky.height = h;
-    renderer.setSize(w, h, false);
-    updateCamera();
+    view.w = even(canvas.clientWidth / scale);
+    view.h = even(canvas.clientHeight / scale);
+    // The page's title, and on a phone also the time of day, sit at the top.
+    view.header = Math.ceil((canvas.clientWidth < 620 ? 126 : 76) / scale);
+    sky.width = view.w;
+    sky.height = view.h;
+    renderer.setSize(view.w, view.h, false);
+    settled = false;
   }
 
   function setMood(next: Mood) {
@@ -631,21 +775,38 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
     ambient.intensity = p.ambientPower;
     sun.color.set(p.sunlight);
     sun.intensity = p.sunPower;
-    lights.forEach(({ material, always, strength }) => {
-      material.emissiveIntensity = always + p.windows * strength;
-    });
+    materials.setWindows(p.windows);
   }
 
-  let signs: Sign[] = [];
-  function drawSigns() {
-    plots.forEach(({ sign: sprite }, i) => {
-      const sign = signs[i];
-      sprite.visible = !!sign;
-      if (!sign) return;
-      sprite.material.map?.dispose();
-      sprite.material.map = signTexture(sign);
-      sprite.material.needsUpdate = true;
+  let shown: CityPlot[] = [];
+  function setPlots(next: CityPlot[]) {
+    const first = !plots.length;
+    // A restarted blockchain begins a new, smaller city.
+    if (next.length < plots.length) clear();
+    next.forEach(({ kind }, i) => {
+      if (i >= plots.length) addPlot(i, kind, first || still ? -1 : now);
     });
+    shown = next;
+    plots.forEach(({ sign }, i) => sign.update(next[i]));
+    if (first) Object.assign(look, goal());
+    settled = false;
+  }
+
+  /** Where signs compete for room, billboards go first, then the plots in front. */
+  function placeSigns(active: number) {
+    const depth = (plot: Plot) => plot.x * Math.sin(angle) + plot.z * Math.cos(angle);
+    const rank = (index: number) =>
+      (index === active ? 2e6 : shown[index]?.board ? 1e6 : 0) + depth(plots[index]);
+    const placed: Box[] = [];
+    plots
+      .map((_, index) => index)
+      .sort((a, b) => rank(b) - rank(a))
+      .forEach((index, order) => {
+        const plot = plots[index];
+        if (!isBuilt(plot, now)) return plot.sign.hide();
+        const foot = new T.Vector3(plot.x, GROUND + plot.signHeight * plot.height, plot.z);
+        plot.sign.place(foot, view, now, index === active, plots.length - order, placed);
+      });
   }
 
   const raycaster = new T.Raycaster();
@@ -656,19 +817,32 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
       1 - ((e.clientY - box.top) / box.height) * 2
     );
     raycaster.setFromCamera(point, camera);
-    // Signs are drawn over everything, so they also win the click.
-    const signHit = raycaster.intersectObjects(plots.map((p) => p.sign).filter((s) => s.visible))[0];
-    const hit = signHit || raycaster.intersectObject(city, true).find((h) => !(h.object instanceof T.Sprite));
+    // Signs are drawn over everything, so the front one also wins the click.
+    const signs = plots.flatMap(({ sign }) => [sign.small, sign.full]).filter((s) => s.visible);
+    const hit =
+      raycaster.intersectObjects(signs).sort((a, b) => b.object.renderOrder - a.object.renderOrder)[0] ||
+      raycaster.intersectObjects(plots.map((p) => p.group))[0];
     return (hit?.object.userData.plot as number | undefined) ?? -1;
   }
 
   const pointers = new Map<number, PointerEvent>();
   let travelled = 0;
-  let pinch = 0;
+  let pinch: { distance: number; x: number; y: number } | undefined;
   const setZoom = (value: number) => {
-    zoom = Math.min(2.6, Math.max(0.7, value));
-    updateCamera();
+    zoom = Math.min(4, Math.max(0.6, value));
+    settled = false;
   };
+  /** Slides the city by a distance on the page. */
+  function slide(dx: number, dy: number) {
+    const unit = (2 * look.half) / canvas.clientHeight;
+    const side = -dx * unit;
+    const ahead = (dy * unit) / Math.sin(LOOK_DOWN);
+    pan.x += Math.cos(angle) * side - Math.sin(angle) * ahead;
+    pan.y += -Math.sin(angle) * side - Math.cos(angle) * ahead;
+    const { w, d } = bounds();
+    pan.clampScalar(-Math.max(w, d) / 2, Math.max(w, d) / 2);
+    settled = false;
+  }
 
   function onDown(e: PointerEvent) {
     if (!pointers.size) travelled = 0;
@@ -685,21 +859,31 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
     pointers.set(e.pointerId, e);
     if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
-      const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-      if (pinch) setZoom((zoom * distance) / pinch);
-      pinch = distance;
+      const next = {
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+      };
+      if (pinch) {
+        setZoom((zoom * next.distance) / pinch.distance);
+        slide(next.x - pinch.x, next.y - pinch.y);
+      }
+      pinch = next;
       travelled = Infinity;
       return;
     }
     const dx = e.clientX - before.clientX;
-    travelled += Math.abs(dx) + Math.abs(e.clientY - before.clientY);
+    const dy = e.clientY - before.clientY;
+    travelled += Math.abs(dx) + Math.abs(dy);
+    if (e.buttons & 2 || e.shiftKey) return slide(dx, dy);
     angle -= dx * 0.006;
-    updateCamera();
+    settled = false;
   }
   function onUp(e: PointerEvent) {
-    if (pointers.has(e.pointerId) && e.type === "pointerup" && travelled < 6) onPick(plotAt(e));
+    const wasClick = e.type === "pointerup" && e.button === 0 && travelled < 6;
+    if (pointers.has(e.pointerId) && wasClick) onPick(plotAt(e));
     pointers.delete(e.pointerId);
-    pinch = 0;
+    pinch = undefined;
   }
   function onLeave() {
     hovered = -1;
@@ -708,6 +892,7 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
     e.preventDefault();
     setZoom(zoom * (e.deltaY < 0 ? 1.1 : 0.9));
   }
+  const onMenu = (e: Event) => e.preventDefault();
 
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
@@ -715,14 +900,20 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
   canvas.addEventListener("pointercancel", onUp);
   canvas.addEventListener("pointerleave", onLeave);
   canvas.addEventListener("wheel", onWheel, { passive: false });
+  canvas.addEventListener("contextmenu", onMenu);
 
   let frame = 0;
   let disposed = false;
+  let last = 0;
   function draw(ms: number) {
-    const time = still ? 3 : ms / 1000;
-    paintBackdrop(mood, time);
-    animate(time, selected >= 0 ? selected : hovered);
-    snapSigns();
+    const seconds = Math.min(0.1, (ms - last) / 1000);
+    last = ms;
+    now = still ? 3 : ms / 1000;
+    const active = selected >= 0 ? selected : hovered;
+    if (!settled) moveCamera(seconds);
+    paintBackdrop(mood, now);
+    animate(now, still ? 0 : seconds, active, selected, angle);
+    placeSigns(active);
     renderer.render(scene, camera);
     frame = requestAnimationFrame(draw);
   }
@@ -733,18 +924,21 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
   resize();
   frame = requestAnimationFrame(draw);
   // Canvas text needs the web font, which may arrive after the first drawing.
-  document.fonts.load('700 12px "Pixelify Sans"').then(
-    () => !disposed && drawSigns(),
+  document.fonts.load(FONT).then(
+    () => !disposed && plots.forEach(({ sign }, i) => sign.update(shown[i], true)),
     () => undefined
   );
 
   return {
     setMood,
-    setSelected: (index) => (selected = index),
-    setSigns: (next) => {
-      signs = next;
-      drawSigns();
+    setSelected: (index) => {
+      if (index === selected) return;
+      selected = index;
+      zoom = 1;
+      pan.set(0, 0);
+      settled = false;
     },
+    setPlots,
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frame);
@@ -755,16 +949,10 @@ export function createCity({ sky, scene: canvas, positions, onPick }: Options): 
       canvas.removeEventListener("pointercancel", onUp);
       canvas.removeEventListener("pointerleave", onLeave);
       canvas.removeEventListener("wheel", onWheel);
-      scene.traverse((o) => {
-        if (!(o instanceof T.Mesh || o instanceof T.Sprite)) return;
-        o.geometry.dispose();
-        const materials = Array.isArray(o.material) ? o.material : [o.material];
-        materials.forEach((m) => {
-          m.map?.dispose();
-          m.emissiveMap?.dispose();
-          m.dispose();
-        });
-      });
+      canvas.removeEventListener("contextmenu", onMenu);
+      clear();
+      city.traverse((o) => o instanceof T.Mesh && o.geometry.dispose());
+      materials.dispose();
       renderer.dispose();
     },
   };

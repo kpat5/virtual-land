@@ -1,88 +1,105 @@
 import { useState } from "react";
-import { isValidPrice, NOBODY, PlotState } from "../lib/chain";
+import BillboardForm from "./BillboardForm";
+import { Billboard, cleanLink, PlotState } from "../lib/chain";
+import { isLandmark, KINDS } from "../lib/catalog";
 import styles from "../styles/City.module.css";
 
 type Props = {
-  id: string;
-  name: string;
-  size: number[];
-  /** Missing while the blockchain can't be reached. */
-  plot?: PlotState;
+  id: number;
+  plot: PlotState;
   account: string;
   busy: boolean;
   onClose: () => void;
   onConnect: () => void;
-  onBuy: () => void;
-  onList: (price: string) => void;
-  onCancelSale: () => void;
+  onBuy: (billboard: Billboard) => void;
+  /** Answers whether the new text was saved. */
+  onSave: (billboard: Billboard) => Promise<boolean>;
 };
 
 export const shortAddress = (address: string) =>
   `${address.slice(0, 6)}...${address.slice(-4)}`;
 
-export default function PlotCard(props: Props) {
-  const { id, name, size, plot, account, busy } = props;
-  const [price, setPrice] = useState("2");
-  const mine = !!plot && plot.owner === account;
+function trend(demand: number) {
+  if (demand === 100) return "Usual price";
+  return demand > 100 ? `Up ${demand - 100}%` : `Down ${100 - demand}%`;
+}
 
-  const owner = !plot
-    ? "Unknown"
-    : mine
-    ? "You"
-    : plot.owner === NOBODY
-    ? "Nobody yet"
-    : shortAddress(plot.owner);
+export default function PlotCard(props: Props) {
+  const { id, plot, account, busy } = props;
+  const [editing, setEditing] = useState(false);
+  const { name, about } = KINDS[plot.kind];
+  const { billboard } = plot;
+  const mine = !!plot.owner && plot.owner === account;
+  // Anyone can write a link on the chain, so check it again before using it.
+  const link = cleanLink(billboard.link);
 
   return (
-    <section className={styles.card} aria-label={name}>
+    <section className={styles.card} aria-label={`${name}, plot ${id}`}>
       <button className={styles.close} onClick={props.onClose} aria-label="Close">
         x
       </button>
       <h2>{name}</h2>
-      <p>Plot {id}</p>
-      <dl>
-        <dt>Owner</dt>
-        <dd title={plot && plot.owner !== NOBODY ? plot.owner : undefined}>{owner}</dd>
-        <dt>Price</dt>
-        <dd>{!plot ? "Unknown" : plot.forSale ? `${plot.price} ETH` : "Not for sale"}</dd>
-        <dt>Size</dt>
-        <dd>{size.join(" x ")}</dd>
-      </dl>
+      <p>
+        Plot {id}
+        {isLandmark(plot.kind) && ", landmark"}
+      </p>
+      {!plot.owner && <p>{about}</p>}
 
-      {!plot && <p>Waiting for the local blockchain.</p>}
+      {plot.owner && !editing && (
+        <blockquote className={styles.billboard}>
+          <strong>{billboard.name}</strong>
+          <p>{billboard.message}</p>
+          {link && (
+            <a href={link} target="_blank" rel="noopener noreferrer nofollow ugc">
+              {link.replace(/^https:\/\/(www\.)?/, "").replace(/\/$/, "")}
+            </a>
+          )}
+        </blockquote>
+      )}
 
-      {plot && !mine && plot.forSale && (
-        <button
-          className={styles.primary}
-          disabled={busy}
-          onClick={account ? props.onBuy : props.onConnect}
-        >
-          {busy ? "Confirming..." : account ? `Buy for ${plot.price} ETH` : "Connect wallet to buy"}
+      {!editing && (
+        <dl>
+          {plot.owner ? (
+            <>
+              <dt>Owner</dt>
+              <dd title={plot.owner}>{mine ? "You" : shortAddress(plot.owner)}</dd>
+              <dt>Bought for</dt>
+              <dd>{plot.price} ETH</dd>
+            </>
+          ) : (
+            <>
+              <dt>Price</dt>
+              <dd>{plot.price} ETH</dd>
+              <dt>Demand</dt>
+              <dd>{trend(plot.demand)}</dd>
+            </>
+          )}
+        </dl>
+      )}
+
+      {!plot.owner && !account && (
+        <button className={styles.primary} onClick={props.onConnect}>
+          Connect wallet to buy
         </button>
       )}
-      {plot && !mine && !plot.forSale && <p>The owner has not listed this plot.</p>}
-
-      {plot && mine && plot.forSale && (
-        <button className={styles.primary} disabled={busy} onClick={props.onCancelSale}>
-          {busy ? "Confirming..." : "Take off sale"}
+      {!plot.owner && account && (
+        <BillboardForm action={`Buy for ${plot.price} ETH`} busy={busy} onSubmit={props.onBuy} />
+      )}
+      {mine && !editing && (
+        <button className={styles.primary} onClick={() => setEditing(true)}>
+          Edit billboard
         </button>
       )}
-      {plot && mine && !plot.forSale && (
-        <form
-          className={styles.sell}
-          onSubmit={(e) => {
-            e.preventDefault();
-            props.onList(price.trim());
+      {mine && editing && (
+        <BillboardForm
+          start={billboard}
+          action="Save billboard"
+          busy={busy}
+          onSubmit={async (next) => {
+            if (await props.onSave(next)) setEditing(false);
           }}
-        >
-          <label>
-            Price in ETH
-            <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-          </label>
-          <button className={styles.primary} disabled={busy || !isValidPrice(price)}>
-            {busy ? "Confirming..." : "Sell"}
-          </button>
-        </form>
+          onCancel={() => setEditing(false)}
+        />
       )}
     </section>
   );

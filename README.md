@@ -1,6 +1,6 @@
 # Virtual Land
 
-A pixel-art island city where each plot is a deed (NFT) you can buy, list and resell on a blockchain that runs on your own computer.
+A pixel city guestbook. Buy a plot with test money, put your name, a message and a link on its billboard, and click around to see who else lives there. Ownership and billboards are recorded on a blockchain.
 
 ## Start it
 
@@ -9,11 +9,19 @@ npm install
 npm run city
 ```
 
-This starts the local blockchain, deploys the contract, puts the plots up for sale and opens the app at http://localhost:3000. Anything already running is reused. Press Ctrl+C to stop.
+This starts a blockchain on your own computer, deploys the contract and opens the app at http://localhost:3000. Anything already running is reused. Press Ctrl+C to stop.
+
+## How the city works
+
+- **Each plot is sold once.** It stays with its first owner, who can change its billboard at any time.
+- **There are always 12 plots for sale.** Every purchase opens a new one at the edge of the city.
+- **There are 16 kinds of plot.** Ten ordinary ones, such as parks, water parks and banks, keep coming back. The six landmarks, such as the Burj Khalifa and the Eiffel Tower, exist once.
+- **Prices follow demand.** Buying a plot raises the price of its kind by 30 points. Other ordinary kinds drop by 3, and unsold landmarks climb by 3. A price stays between half and three times its usual level.
+- **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link.
 
 ## Wallets
 
-- **Test wallets** come with the local blockchain and hold test ETH. Choose one under **Connect wallet**. Use the second one to try a resale.
+- **Test wallets** come with the local blockchain and hold test ETH. Choose one under **Connect wallet**. Use the second one to be another resident.
 - **MetaMask** is switched to the local network when you connect. Its account needs test ETH from the local blockchain before it can buy.
 
 Stopping the local blockchain clears all ownership. If MetaMask then reports a wrong nonce, clear its activity data under Settings, Advanced.
@@ -22,14 +30,13 @@ Stopping the local blockchain clears all ownership. If MetaMask then reports a w
 
 | Path | What it does |
 | --- | --- |
-| `contracts/BuyLand.sol` | Adding, buying, listing and unlisting plots |
-| `contracts/NFT.sol` | The deeds |
-| `contracts/Bid.sol` | Unfinished bidding, not used by the app |
-| `data.json` | The plots: name, position, size and first price in ETH |
-| `lib/city.ts` | Draws the city |
+| `contracts/PixelCity.sol` | Plots, prices, buying and billboards |
+| `lib/catalog.ts` | The names of the 16 kinds, and where each plot goes |
+| `lib/buildings.ts` | Draws each kind of building |
+| `lib/city.ts` | Draws the sky, the island and the billboards |
 | `lib/chain.ts` | Wallets and contract calls |
 
-A plot's first price is set when the contract is deployed, so restart the local blockchain after changing `data.json`.
+To add a kind, extend the lists in the contract, `lib/catalog.ts` and `lib/buildings.ts` together, in the same order.
 
 ## Test the contract
 

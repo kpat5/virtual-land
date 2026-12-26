@@ -29,10 +29,10 @@ async function rpc(method, params = []) {
 
 // True when config.js points at this version of the contract on this chain.
 async function isDeployed() {
-  const address = /landAddress = "(0x\w+)"/.exec(
+  const address = /cityAddress = "(0x\w+)"/.exec(
     fs.readFileSync(path.join(root, "config.js"), "utf8")
   )?.[1];
-  const artifact = path.join(root, "artifacts/contracts/BuyLand.sol/BuyLand.json");
+  const artifact = path.join(root, "artifacts/contracts/PixelCity.sol/PixelCity.json");
   if (!address || !fs.existsSync(artifact)) return false;
   const code = await rpc("eth_getCode", [address, "latest"]);
   return code === JSON.parse(fs.readFileSync(artifact, "utf8")).deployedBytecode;

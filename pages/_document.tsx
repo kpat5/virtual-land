@@ -9,6 +9,11 @@ export default function Document() {
           href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
+        {/* Only the digits, because Pixelify's 2 and 5 look alike when small. */}
+        <link
+          href="https://fonts.googleapis.com/css2?family=Silkscreen&text=0123456789&display=swap"
+          rel="stylesheet"
+        />
       </Head>
       <body>
         <Main />

@@ -6,39 +6,27 @@ import Toast, { ToastMessage, ToastType } from "../components/Toast";
 import WalletMenu from "../components/WalletMenu";
 import {
   buyPlot,
-  cancelSale,
   connectMetaMask,
   explainError,
-  listPlot,
   loadPlots,
   metaMask,
   PlotState,
+  saveBillboard,
   testAccounts,
   testWallet,
   Wallet,
 } from "../lib/chain";
-import { Mood, MOODS, Sign } from "../lib/city";
+import { KINDS } from "../lib/catalog";
+import { CityPlot, Mood, MOODS } from "../lib/city";
 import styles from "../styles/City.module.css";
-import data from "../data.json";
 
-const IDS = data.map((plot) => plot.id);
-const POSITIONS = data.map((plot) => plot.position);
 const REFRESH_MS = 5000;
+const LISTS = ["For sale", "Residents"] as const;
 
-function signFor(plot: PlotState, account: string): Sign {
-  if (plot.owner === account) {
-    return { word: plot.forSale ? "LISTED" : "MINE", color: "#ffd166", ink: "#2b2140" };
-  }
-  return plot.forSale
-    ? { word: "SALE", color: "#e8503a", ink: "#ffffff" }
-    : { word: "SOLD", color: "#3a3350", ink: "#ffffff" };
-}
-
-function summary(plot: PlotState | undefined, account: string) {
-  if (!plot) return "...";
-  if (plot.owner === account) return plot.forSale ? `Yours, ${plot.price} ETH` : "Yours";
-  return plot.forSale ? `${plot.price} ETH` : "Owned";
-}
+const toCityPlot = ({ kind, owner, price, billboard }: PlotState, account: string): CityPlot =>
+  owner
+    ? { kind, board: { name: billboard.name, message: billboard.message, mine: owner === account } }
+    : { kind, price };
 
 export default function Home() {
   const [plots, setPlots] = useState<PlotState[]>([]);
@@ -48,6 +36,7 @@ export default function Home() {
   const [walletOpen, setWalletOpen] = useState(false);
   const [selected, setSelected] = useState(-1);
   const [mood, setMood] = useState<Mood>("Sunset");
+  const [list, setList] = useState<typeof LISTS[number]>("For sale");
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const account = wallet?.address ?? "";
@@ -64,14 +53,13 @@ export default function Home() {
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const [nextPlots, nextAccounts] = await Promise.all([loadPlots(IDS), testAccounts()]);
+      const [nextPlots, nextAccounts] = await Promise.all([loadPlots(), testAccounts()]);
       if (request !== latest.current) return;
       setPlots(nextPlots);
       setAccounts(nextAccounts);
       setOffline(false);
     } catch {
       if (request !== latest.current) return;
-      setPlots([]);
       setAccounts([]);
       setOffline(true);
     }
@@ -131,21 +119,27 @@ export default function Home() {
   };
 
   const transact = async (action: (wallet: Wallet) => Promise<void>, done: string) => {
-    if (!wallet) return;
+    if (!wallet) return false;
     setBusy(true);
+    let worked = true;
     try {
       await action(wallet);
       notify(done, "success");
     } catch (err) {
       console.error(err);
       notify(explainError(err), "error");
+      worked = false;
     }
     await refresh();
     setBusy(false);
+    return worked;
   };
 
-  const info = data[selected];
   const plot = plots[selected];
+  const listed = plots
+    .map((item, id) => ({ ...item, id }))
+    .filter((item) => !!item.owner === (list === "Residents"));
+  if (list === "Residents") listed.reverse();
 
   return (
     <>
@@ -155,8 +149,7 @@ export default function Home() {
       </Head>
       <main className={styles.page}>
         <CityScene
-          positions={POSITIONS}
-          signs={plots.map((p) => signFor(p, account))}
+          plots={plots.map((p) => toCityPlot(p, account))}
           mood={mood}
           selected={selected}
           onPick={pick}
@@ -190,46 +183,61 @@ export default function Home() {
           ))}
         </div>
 
-        {info && !walletOpen && (
+        {plot && !walletOpen && (
           <PlotCard
-            key={info.id}
-            id={info.id}
-            name={info.name}
-            size={info.dimension}
+            key={selected}
+            id={selected}
             plot={plot}
             account={account}
             busy={busy}
             onClose={() => setSelected(-1)}
             onConnect={() => setWalletOpen(true)}
-            onBuy={() =>
-              transact((w) => buyPlot(w, info.id, plot.price), `${info.name} is yours`)
+            onBuy={(billboard) =>
+              transact(
+                (w) => buyPlot(w, selected, plot.price, billboard),
+                `${KINDS[plot.kind].name} is yours. A new plot has opened`
+              )
             }
-            onList={(price) =>
-              transact((w) => listPlot(w, info.id, price), `${info.name} listed for ${price} ETH`)
-            }
-            onCancelSale={() =>
-              transact((w) => cancelSale(w, info.id), `${info.name} is off sale`)
+            onSave={(billboard) =>
+              transact((w) => saveBillboard(w, selected, billboard), "Your billboard is updated")
             }
           />
         )}
 
-        <nav className={`${styles.plots} ${info ? styles.cardOpen : ""}`} aria-label="Plots">
-          {data.map((item, i) => (
-            <button
-              key={item.id}
-              aria-pressed={i === selected}
-              onClick={() => pick(i === selected ? -1 : i)}
-            >
-              {item.name}
-              <small>{summary(plots[i], account)}</small>
-            </button>
-          ))}
+        <nav className={`${styles.plots} ${plot ? styles.cardOpen : ""}`} aria-label="Plots">
+          <div className={styles.lists} role="group" aria-label="Which plots to list">
+            {LISTS.map((name) => (
+              <button key={name} aria-pressed={name === list} onClick={() => setList(name)}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className={styles.strip}>
+            {listed.map(({ id, kind, owner, price, billboard }) => (
+              <button
+                key={id}
+                aria-pressed={id === selected}
+                onClick={() => pick(id === selected ? -1 : id)}
+              >
+                {owner ? billboard.name : KINDS[kind].name}
+                <small>{owner ? KINDS[kind].name : `${price} ETH`}</small>
+              </button>
+            ))}
+            {!listed.length && list === "Residents" && <p>Nobody lives here yet.</p>}
+          </div>
         </nav>
 
         <p className={styles.note}>
-          {offline
-            ? "The local blockchain isn't running. Start it with: npm run city"
-            : "Drag to turn the city, scroll to zoom, and click a plot for its details."}
+          {offline ? (
+            "The local blockchain isn't running. Start it with: npm run city"
+          ) : (
+            <>
+              <span className={styles.mouse}>
+                Drag to turn, scroll to zoom, right-drag to move. Click a plot to visit it.
+              </span>
+              <span className={styles.touch}>Drag to turn, pinch to zoom, tap a plot.</span>
+            </>
+          )}
         </p>
         <Toast toasts={toasts} onDismiss={dismissToast} />
       </main>

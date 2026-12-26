@@ -1,12 +1,21 @@
 import { ethers } from "ethers";
-import landAbi from "../artifacts/contracts/BuyLand.sol/BuyLand.json";
-import { landAddress, rpcUrl } from "../config";
+import artifact from "../artifacts/contracts/PixelCity.sol/PixelCity.json";
+import { cityAddress, rpcUrl } from "../config";
 
-export const NOBODY = ethers.constants.AddressZero;
 const CHAIN_ID = 31337;
 const CHAIN_HEX = "0x7a69";
 
-export type PlotState = { owner: string; price: string; forSale: boolean };
+export type Billboard = { name: string; message: string; link: string };
+export type PlotState = {
+  /** Empty while the plot is for sale. */
+  owner: string;
+  kind: number;
+  /** In ETH: what it costs now, or what its owner paid. */
+  price: string;
+  /** The current price of this kind, in percent of its usual one. */
+  demand: number;
+  billboard: Billboard;
+};
 export type Wallet = {
   kind: "metamask" | "test";
   address: string;
@@ -17,21 +26,39 @@ const local = new ethers.providers.StaticJsonRpcProvider(rpcUrl, {
   chainId: CHAIN_ID,
   name: "local",
 });
-const readContract = new ethers.Contract(landAddress, landAbi.abi, local);
+const readContract = new ethers.Contract(cityAddress, artifact.abi, local);
 
 export const metaMask = () => (window as any).ethereum;
 
-export async function loadPlots(ids: string[]): Promise<PlotState[]> {
-  return Promise.all(
-    ids.map(async (id) => {
-      const plot = await readContract.getPlot(id);
-      return {
-        owner: plot.plotOwner,
-        price: ethers.utils.formatEther(plot.price).replace(/\.0$/, ""),
-        forSale: plot.forSale,
-      };
-    })
+/** Text that isn't valid Unicode throws when it is read, so it counts as empty. */
+function readText(billboard: any, field: keyof Billboard): string {
+  try {
+    return billboard[field];
+  } catch {
+    return "";
+  }
+}
+
+const PAGE = 100;
+
+export async function loadPlots(): Promise<PlotState[]> {
+  const count = (await readContract.plotCount()).toNumber();
+  const pages = await Promise.all(
+    Array.from({ length: Math.ceil(count / PAGE) }, (_, i) =>
+      readContract.getPlots(i * PAGE, Math.min(count, (i + 1) * PAGE))
+    )
   );
+  return pages.flat().map((plot: any) => ({
+    owner: plot.owner === ethers.constants.AddressZero ? "" : plot.owner,
+    kind: plot.kind.toNumber(),
+    price: ethers.utils.formatEther(plot.price).replace(/\.0$/, ""),
+    demand: plot.demand.toNumber(),
+    billboard: {
+      name: readText(plot.billboard, "name") || "Resident",
+      message: readText(plot.billboard, "message"),
+      link: readText(plot.billboard, "link"),
+    },
+  }));
 }
 
 /**
@@ -83,26 +110,38 @@ export async function connectMetaMask(): Promise<Wallet> {
 async function send(wallet: Wallet, method: string, ...args: unknown[]) {
   // The person may have changed network in MetaMask since connecting.
   if (wallet.kind === "metamask") await switchToLocalNetwork();
-  const contract = new ethers.Contract(landAddress, landAbi.abi, wallet.signer);
+  const contract = new ethers.Contract(cityAddress, artifact.abi, wallet.signer);
   const tx = await contract[method](...args);
   await tx.wait();
 }
 
-export const buyPlot = (wallet: Wallet, id: string, price: string) =>
-  send(wallet, "buy", id, { value: ethers.utils.parseEther(price) });
+export const buyPlot = (wallet: Wallet, id: number, price: string, { name, message, link }: Billboard) =>
+  send(wallet, "buy", id, name, message, link, { value: ethers.utils.parseEther(price) });
 
-export const listPlot = (wallet: Wallet, id: string, price: string) =>
-  send(wallet, "setPrice", id, ethers.utils.parseEther(price));
+export const saveBillboard = (wallet: Wallet, id: number, { name, message, link }: Billboard) =>
+  send(wallet, "setBillboard", id, name, message, link);
 
-export const cancelSale = (wallet: Wallet, id: string) =>
-  send(wallet, "cancelSale", id);
+/* The contract checks the same limits. */
+export const NAME_MAX = 20;
+export const MESSAGE_MIN = 21;
+export const MESSAGE_MAX = 100;
+const LINK_MAX = 100;
 
-/** A price the contract will accept: above zero, with at most 18 decimals. */
-export function isValidPrice(price: string) {
+/** Counts an accented letter or a simple emoji as one, like the contract. */
+export const lengthOf = (text: string) => Array.from(text).length;
+
+export const tidy = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/** The full https address, "" for no link, or undefined if it can't be used. */
+export function cleanLink(text: string): string | undefined {
+  const link = text.trim();
+  if (!link) return "";
   try {
-    return ethers.utils.parseEther(price.trim()).gt(0);
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(link) ? link : `https://${link}`);
+    const usable = url.protocol === "https:" && url.hostname.includes(".") && url.href.length <= LINK_MAX;
+    return usable ? url.href : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
