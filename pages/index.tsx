@@ -152,6 +152,7 @@ export default function Home() {
   };
 
   const plot = plots[selected];
+  const own = account ? plots.findIndex((p) => p.owner === account) : -1;
   const listed = plots
     .map((item, id) => ({ ...item, id }))
     .filter((item) => !!item.owner === (list === "Residents"));
@@ -206,6 +207,7 @@ export default function Home() {
             plot={plot}
             account={account}
             isCityOwner={!!account && account === cityOwner}
+            ownPlot={plots[own] && KINDS[plots[own].kind].name}
             busy={busy}
             onClose={() => setSelected(-1)}
             onConnect={() => setWalletOpen(true)}
@@ -218,6 +220,7 @@ export default function Home() {
             onSave={(billboard) =>
               transact((w) => saveBillboard(w, selected, billboard), "Your billboard is updated")
             }
+            onVisitOwn={() => pick(own)}
             onHide={(hidden) =>
               transact(
                 (w) => setHidden(w, selected, hidden),

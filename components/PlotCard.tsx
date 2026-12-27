@@ -10,12 +10,15 @@ type Props = {
   plot: PlotState;
   account: string;
   isCityOwner: boolean;
+  /** The name of the plot that this account already owns, if any. */
+  ownPlot?: string;
   busy: boolean;
   onClose: () => void;
   onConnect: () => void;
   onBuy: (billboard: Billboard) => void;
   /** Answers whether the new text was saved. */
   onSave: (billboard: Billboard) => Promise<boolean>;
+  onVisitOwn: () => void;
   onHide: (hidden: boolean) => void;
   onRevert: () => void;
 };
@@ -29,7 +32,7 @@ function trend(demand: number) {
 }
 
 export default function PlotCard(props: Props) {
-  const { id, plot, account, isCityOwner, busy } = props;
+  const { id, plot, account, isCityOwner, ownPlot, busy } = props;
   const [editing, setEditing] = useState(false);
   const { name, about } = KINDS[plot.kind];
   const { billboard } = plot;
@@ -89,7 +92,15 @@ export default function PlotCard(props: Props) {
           Connect wallet to buy
         </button>
       )}
-      {!plot.owner && account && (
+      {!plot.owner && ownPlot && (
+        <>
+          <p>You already own a plot: {ownPlot}. Each account can own one.</p>
+          <button className={styles.primary} onClick={props.onVisitOwn}>
+            Visit your plot
+          </button>
+        </>
+      )}
+      {!plot.owner && account && !ownPlot && (
         <BillboardForm action={`Buy for ${plot.price} ETH`} busy={busy} onSubmit={props.onBuy} />
       )}
       {mine && !editing && (

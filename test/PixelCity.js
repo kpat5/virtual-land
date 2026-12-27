@@ -1,4 +1,4 @@
-const { loadFixture } = require("@nomicfoundation/hardhat-network-helpers");
+const { loadFixture, setBalance } = require("@nomicfoundation/hardhat-network-helpers");
 const { expect } = require("chai");
 
 const ether = (n) => ethers.utils.parseEther(String(n));
@@ -7,6 +7,13 @@ const HELLO = ["Alice", "Hello from my little park!", "https://example.com"];
 const PARK = 0;
 const BURJ_KHALIFA = 1;
 const WATER_PARK = 2;
+
+/** A new account with test ETH, since each account can buy one plot. */
+async function newcomer() {
+  const wallet = ethers.Wallet.createRandom().connect(ethers.provider);
+  await setBalance(wallet.address, ether(10));
+  return wallet;
+}
 
 describe("PixelCity", function () {
   async function deployCity() {
@@ -44,9 +51,9 @@ describe("PixelCity", function () {
     });
 
     it("opens a new plot with every sale, so 12 are always for sale", async function () {
-      const { city, alice, buy } = await loadFixture(deployCity);
+      const { city, buy } = await loadFixture(deployCity);
       for (let id = 0; id < 30; id++) {
-        await buy(alice, id);
+        await buy(await newcomer(), id);
         const plots = await allPlots(city);
         expect(plots.length).to.equal(13 + id);
         expect(plots.filter((p) => p.owner === NOBODY).length).to.equal(12);
@@ -81,6 +88,18 @@ describe("PixelCity", function () {
           city.connect(who).buy(PARK, ...HELLO, { value: ether(1) })
         ).to.be.revertedWith("This plot is already owned");
       }
+    });
+
+    it("sells one plot to each account, and another only after a reverted sale", async function () {
+      const { city, owner, alice, buy } = await loadFixture(aliceOwnsThePark);
+      const refused = "This account already owns a plot. Each account can have one";
+      await expect(buy(alice, WATER_PARK)).to.be.revertedWith(refused);
+      await city.revertSale(PARK);
+      await buy(alice, WATER_PARK);
+      expect(await city.ownerOf(WATER_PARK)).to.equal(alice.address);
+      // The city's owner gets no exception.
+      await buy(owner, PARK);
+      await expect(buy(owner, 3)).to.be.revertedWith(refused);
     });
 
     it("keeps a deed with its first owner", async function () {
@@ -122,10 +141,10 @@ describe("PixelCity", function () {
     });
 
     it("stays between half and three times the usual price", async function () {
-      const { city, alice, buy } = await loadFixture(deployCity);
+      const { city, buy } = await loadFixture(deployCity);
       // Buys everything except the Burj Khalifa and the first water park.
       for (let id = 0; id < 90; id++) {
-        if (id !== BURJ_KHALIFA && (await city.kindOf(id)).toNumber() !== 1) await buy(alice, id);
+        if (id !== BURJ_KHALIFA && (await city.kindOf(id)).toNumber() !== 1) await buy(await newcomer(), id);
       }
       expect(await city.priceOf(BURJ_KHALIFA)).to.equal(ether(0.06));
       expect(await city.priceOf(WATER_PARK)).to.equal(ether(0.002));
@@ -205,15 +224,19 @@ describe("PixelCity", function () {
     });
 
     it("keeps every other plot, and never has fewer than 12 for sale", async function () {
-      const { city, alice, bob, buy } = await loadFixture(deployCity);
+      const { city, buy } = await loadFixture(deployCity);
       const forSale = async () => (await allPlots(city)).filter((p) => p.owner === NOBODY).length;
-      for (let id = 0; id < 5; id++) await buy(alice, id);
+      const buyers = [];
+      for (let id = 0; id < 5; id++) {
+        buyers.push(await newcomer());
+        await buy(buyers[id], id);
+      }
       await city.revertSale(1);
       await city.revertSale(2);
       expect(await forSale()).to.equal(14);
-      expect(await city.ownerOf(4)).to.equal(alice.address);
+      expect(await city.ownerOf(4)).to.equal(buyers[4].address);
       for (const id of [2, 1, 5, 16]) {
-        await buy(bob, id);
+        await buy(await newcomer(), id);
         expect(await forSale()).to.be.at.least(12);
       }
       expect(await forSale()).to.equal(12);

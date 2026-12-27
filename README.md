@@ -13,6 +13,7 @@ This starts a blockchain on your own computer, deploys the contract and opens th
 
 ## How the city works
 
+- **Each account can own one plot.** It can buy again only if the city's owner reverts its sale. Someone with several accounts can still own several plots.
 - **Each plot is sold once.** It stays with its first owner, who can change its billboard at any time. Only the city's owner can undo a sale.
 - **There are always at least 12 plots for sale.** Purchases open new ones at the edge of the city.
 - **There are 16 kinds of plot.** Ten ordinary ones, such as parks, water parks and banks, keep coming back. The six landmarks, such as the Burj Khalifa and the Eiffel Tower, exist once.
@@ -23,7 +24,7 @@ Anyone can look around and read billboards without a wallet.
 
 ## The city's owner
 
-The account that deploys the contract owns the city and is paid for every plot. The contract lets only that account do two things. Connect it and click a bought building to find them.
+The account that deploys the contract owns the city. The price of every plot goes straight to it, so the contract holds no money. The contract lets only that account do two things. Connect it and click a bought building to find them.
 
 - **Hide billboard** replaces the name, message and link with a notice for visitors, until the owner shows them again. The text itself stays readable on the blockchain.
 - **Revert sale** takes the plot back without a refund, clears its billboard and puts it up for sale at the current price.

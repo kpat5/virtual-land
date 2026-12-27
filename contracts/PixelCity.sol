@@ -4,8 +4,8 @@ pragma solidity ^0.8.17;
 
 import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
-/// A city that never runs out of plots. Each plot is sold once and its owner
-/// writes on its billboard. Sales open more plots and move the prices of the
+/// A city that never runs out of plots. Each account can own one plot, and
+/// writes on its billboard. Each plot is sold once. Sales open more plots and move the prices of the
 /// ones that are left. Whoever deployed the city can hide a billboard, or take
 /// a plot back and put it up for sale again.
 contract PixelCity is ERC721 {
@@ -106,7 +106,8 @@ contract PixelCity is ERC721 {
 
     /* ---------- Buying and writing ---------- */
 
-    /// Send at least the current price. Anything above it comes back.
+    /// Send at least the current price. Anything above it comes back, and the
+    /// price itself goes straight to the city's owner.
     function buy(
         uint256 _id,
         string calldata _name,
@@ -115,6 +116,7 @@ contract PixelCity is ERC721 {
     ) external payable {
         require(_id < plotCount, "This plot does not exist yet");
         require(!_exists(_id), "This plot is already owned");
+        require(balanceOf(msg.sender) == 0, "This account already owns a plot. Each account can have one");
         uint256 price = priceOf(_id);
         require(msg.value >= price, "The price has just gone up. Please try again");
 
