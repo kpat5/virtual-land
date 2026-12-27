@@ -277,14 +277,16 @@ function panel(w: number, h: number, frame: string, fill: string, draw: (g: Canv
   });
 }
 
-/** A small red price tag on a thin post. */
-function tag(w: number, draw: (g: CanvasRenderingContext2D) => void) {
+/** A small sign on a thin post: a red price tag, or a resident's name. */
+function tag(w: number, frame: string, fill: string, draw: (g: CanvasRenderingContext2D) => void) {
   return pixelTexture(w, 18, (g) => {
     g.fillStyle = INK;
     g.fillRect(w / 2 - 1, 13, 2, 5);
     g.fillRect(0, 0, w, 13);
-    g.fillStyle = "#c93a26";
+    g.fillStyle = frame;
     g.fillRect(1, 1, w - 2, 11);
+    g.fillStyle = fill;
+    g.fillRect(2, 2, w - 4, 9);
     draw(g);
   });
 }
@@ -323,12 +325,13 @@ function covers(a: Box, b: Box, gap: number) {
 }
 
 /**
- * One plot's sign. For sale it is a price tag. Once owned it is a small
- * billboard, with the owner's name and their message running underneath, which
- * only shows while the plot is chosen. The plot's card has the whole message.
+ * One plot's sign. For sale it is a price tag. Once owned it is a small board
+ * with the owner's name. While the plot is chosen that becomes a billboard, with
+ * the message running under the name. The plot's card has the whole message.
  */
 class Sign {
   readonly small = newSprite();
+  readonly full = newSprite();
   readonly ticker = newSprite();
   private shown = "";
   private isBoard = false;
@@ -339,7 +342,7 @@ class Sign {
   }
 
   get sprites() {
-    return [this.small, this.ticker];
+    return [this.small, this.full, this.ticker];
   }
 
   update(plot: CityPlot, force = false) {
@@ -350,17 +353,19 @@ class Sign {
     if (!plot.board) {
       const text = plot.price ?? "";
       const w = even(measure(text) + 8);
-      setTexture(this.small, tag(w, (g) => write(g, text, 4, 6, "#ffffff")));
+      setTexture(this.small, tag(w, "#c93a26", "#c93a26", (g) => write(g, text, 4, 6, "#ffffff")));
       return;
     }
     const { name, message, mine } = plot.board;
     const frame = mine ? "#ffd166" : "#5fa8a0";
+    const short = fit(name, TICKER_W - 4);
+    const plate = even(measure(short) + 8);
+    setTexture(this.small, tag(plate, frame, SCREEN, (g) => write(g, short, 4, 6, "#ffd166")));
     const w = TICKER_W + 6;
     setTexture(
-      this.small,
+      this.full,
       panel(w, 30, frame, SCREEN, (g) => {
-        const label = fit(name, TICKER_W - 4);
-        write(g, label, Math.round((w - measure(label)) / 2), 9, "#ffd166");
+        write(g, short, Math.round((w - measure(short)) / 2), 9, "#ffd166");
       })
     );
     this.tickerLength = measure(message) + 28;
@@ -378,23 +383,28 @@ class Sign {
    * Puts the sign on top of `foot`, lined up with the screen's pixels. It stays
    * hidden where it would cover one of the signs already `placed`.
    */
-  place(foot: T.Vector3, view: View, time: number, active: boolean, order: number, placed: Box[]) {
+  place(foot: T.Vector3, view: View, time: number, active: boolean, chosen: boolean, order: number, placed: Box[]) {
+    const open = chosen && this.isBoard;
+    const main = open ? this.full : this.small;
     const at = foot.clone().project(view.camera);
     let x = Math.round(((at.x + 1) / 2) * view.w);
     let y = Math.round(((at.y + 1) / 2) * view.h);
-    const { w, h } = sizeOf(this.small);
+    const { w, h } = sizeOf(main);
     // The tallest towers would push their signs off the top.
     y = Math.min(view.h - h, y);
-    if (this.isBoard) {
-      // A billboard stays on screen, below the page's header.
+    if (open) {
+      // An open billboard stays on screen, below the page's header.
       x = Math.min(view.w - w / 2 - 4, Math.max(w / 2 + 4, x));
       y = Math.min(view.h - h - view.header, Math.max(4, y));
     }
     const box = { x: x - w / 2, y, w, h };
-    if (!active && placed.some((other) => covers(box, other, view.gap))) return this.hide();
+    // Residents' boards only give way where they would really overlap.
+    const gap = this.isBoard ? 0 : view.gap;
+    if (!active && placed.some((other) => covers(box, other, gap))) return this.hide();
     placed.push(box);
-    this.small.visible = true;
-    this.ticker.visible = this.isBoard;
+    this.small.visible = !open;
+    this.full.visible = open;
+    this.ticker.visible = open;
     if (!this.isBoard) y += Math.round(Math.sin(time * 2 + foot.x + foot.z) + 1);
 
     const put = (sprite: T.Sprite, px: number, py: number, sw: number, sh: number, rank: number) => {
@@ -403,7 +413,7 @@ class Sign {
       sprite.renderOrder = rank;
     };
     const rank = active ? 100000 : order * 2;
-    put(this.small, x, y + h / 2, w, h, rank);
+    put(main, x, y + h / 2, w, h, rank);
     if (this.ticker.visible) {
       put(this.ticker, x, y + POST + 4 + TICKER_H / 2, TICKER_W, TICKER_H, rank + 1);
       this.ticker.material.map!.offset.x = (Math.floor(time * 16) % this.tickerLength) / this.tickerLength;
@@ -753,21 +763,19 @@ export function createCity({ sky, scene: canvas, onPick }: Options): City {
     settled = false;
   }
 
-  /** Where signs compete for room, the plot in use goes first, then the ones in front. */
+  /** Where signs compete for room, the plot in use goes first, then boards, then the plots in front. */
   function placeSigns(active: number) {
     const depth = (plot: Plot) => plot.x * Math.sin(angle) + plot.z * Math.cos(angle);
-    const rank = (index: number) => (index === active ? 1e6 : 0) + depth(plots[index]);
+    const rank = (index: number) => (index === active ? 2e6 : shown[index]?.board ? 1e6 : 0) + depth(plots[index]);
     const placed: Box[] = [];
     plots
       .map((_, index) => index)
       .sort((a, b) => rank(b) - rank(a))
       .forEach((index, order) => {
         const plot = plots[index];
-        // Pointing at an owned plot doesn't open its billboard. Choosing it does.
-        const closed = !!shown[index]?.board && index !== selected;
-        if (closed || !isBuilt(plot, now)) return plot.sign.hide();
+        if (!isBuilt(plot, now)) return plot.sign.hide();
         const foot = new T.Vector3(plot.x, GROUND + plot.signHeight * plot.height, plot.z);
-        plot.sign.place(foot, view, now, index === active, plots.length - order, placed);
+        plot.sign.place(foot, view, now, index === active, index === selected, plots.length - order, placed);
       });
   }
 
@@ -780,7 +788,7 @@ export function createCity({ sky, scene: canvas, onPick }: Options): City {
     );
     raycaster.setFromCamera(point, camera);
     // Signs are drawn over everything, so the front one also wins the click.
-    const signs = plots.map(({ sign }) => sign.small).filter((s) => s.visible);
+    const signs = plots.flatMap(({ sign }) => [sign.small, sign.full]).filter((s) => s.visible);
     const hit =
       raycaster.intersectObjects(signs).sort((a, b) => b.object.renderOrder - a.object.renderOrder)[0] ||
       raycaster.intersectObjects(plots.map((p) => p.group))[0];
