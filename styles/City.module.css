@@ -219,6 +219,18 @@
   margin-top: 10px;
 }
 
+.ownerTools {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 3px solid var(--ink);
+  overflow-wrap: anywhere;
+}
+.card .ownerTools p {
+  margin: 0;
+}
+
 .plots {
   position: absolute;
   left: 0;

@@ -8,10 +8,14 @@ import {
   buyPlot,
   connectMetaMask,
   explainError,
+  loadCityOwner,
   loadPlots,
   metaMask,
   PlotState,
+  revertSale,
   saveBillboard,
+  seenBy,
+  setHidden,
   testAccounts,
   testWallet,
   Wallet,
@@ -29,7 +33,8 @@ const toCityPlot = ({ kind, owner, price, billboard }: PlotState, account: strin
     : { kind, price };
 
 export default function Home() {
-  const [plots, setPlots] = useState<PlotState[]>([]);
+  const [allPlots, setPlots] = useState<PlotState[]>([]);
+  const [cityOwner, setCityOwner] = useState("");
   const [offline, setOffline] = useState(false);
   const [wallet, setWallet] = useState<Wallet>();
   const [accounts, setAccounts] = useState<string[]>([]);
@@ -40,6 +45,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const account = wallet?.address ?? "";
+  const plots = allPlots.map((p) => seenBy(account, cityOwner, p));
 
   const notify = useCallback((message: string, type: ToastType = "info") => {
     setToasts((prev) => [...prev.slice(-2), { id: Date.now() + Math.random(), message, type }]);
@@ -53,10 +59,15 @@ export default function Home() {
   const refresh = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const [nextPlots, nextAccounts] = await Promise.all([loadPlots(), testAccounts()]);
+      const [nextPlots, nextAccounts, nextOwner] = await Promise.all([
+        loadPlots(),
+        testAccounts(),
+        loadCityOwner(),
+      ]);
       if (request !== latest.current) return;
       setPlots(nextPlots);
       setAccounts(nextAccounts);
+      setCityOwner(nextOwner);
       setOffline(false);
     } catch {
       if (request !== latest.current) return;
@@ -190,10 +201,11 @@ export default function Home() {
 
         {plot && !walletOpen && (
           <PlotCard
-            key={selected}
+            key={`${selected} ${plot.owner}`}
             id={selected}
             plot={plot}
             account={account}
+            isCityOwner={!!account && account === cityOwner}
             busy={busy}
             onClose={() => setSelected(-1)}
             onConnect={() => setWalletOpen(true)}
@@ -205,6 +217,15 @@ export default function Home() {
             }
             onSave={(billboard) =>
               transact((w) => saveBillboard(w, selected, billboard), "Your billboard is updated")
+            }
+            onHide={(hidden) =>
+              transact(
+                (w) => setHidden(w, selected, hidden),
+                hidden ? "The billboard is hidden from visitors" : "Everyone can see the billboard again"
+              )
+            }
+            onRevert={() =>
+              transact((w) => revertSale(w, selected), `${KINDS[plot.kind].name} is for sale again`)
             }
           />
         )}

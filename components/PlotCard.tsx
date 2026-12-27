@@ -1,5 +1,6 @@
 import { useState } from "react";
 import BillboardForm from "./BillboardForm";
+import CityOwnerTools from "./CityOwnerTools";
 import { Billboard, cleanLink, PlotState } from "../lib/chain";
 import { isLandmark, KINDS } from "../lib/catalog";
 import styles from "../styles/City.module.css";
@@ -8,12 +9,15 @@ type Props = {
   id: number;
   plot: PlotState;
   account: string;
+  isCityOwner: boolean;
   busy: boolean;
   onClose: () => void;
   onConnect: () => void;
   onBuy: (billboard: Billboard) => void;
   /** Answers whether the new text was saved. */
   onSave: (billboard: Billboard) => Promise<boolean>;
+  onHide: (hidden: boolean) => void;
+  onRevert: () => void;
 };
 
 export const shortAddress = (address: string) =>
@@ -25,7 +29,7 @@ function trend(demand: number) {
 }
 
 export default function PlotCard(props: Props) {
-  const { id, plot, account, busy } = props;
+  const { id, plot, account, isCityOwner, busy } = props;
   const [editing, setEditing] = useState(false);
   const { name, about } = KINDS[plot.kind];
   const { billboard } = plot;
@@ -55,6 +59,9 @@ export default function PlotCard(props: Props) {
             </a>
           )}
         </blockquote>
+      )}
+      {plot.hidden && !editing && (mine || isCityOwner) && (
+        <p>Hidden from visitors by the city&apos;s owner.</p>
       )}
 
       {!editing && (
@@ -99,6 +106,15 @@ export default function PlotCard(props: Props) {
             if (await props.onSave(next)) setEditing(false);
           }}
           onCancel={() => setEditing(false)}
+        />
+      )}
+      {isCityOwner && plot.owner && !editing && (
+        <CityOwnerTools
+          hidden={plot.hidden}
+          resident={billboard.name}
+          busy={busy}
+          onHide={props.onHide}
+          onRevert={props.onRevert}
         />
       )}
     </section>

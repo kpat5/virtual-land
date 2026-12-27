@@ -15,6 +15,8 @@ export type PlotState = {
   /** The current price of this kind, in percent of its usual one. */
   demand: number;
   billboard: Billboard;
+  /** The city's owner hid the billboard. */
+  hidden: boolean;
 };
 export type Wallet = {
   kind: "metamask" | "test";
@@ -41,6 +43,16 @@ function readText(billboard: any, field: keyof Billboard): string {
 
 const PAGE = 100;
 
+/** The address that may hide billboards and revert sales. */
+export const loadCityOwner = (): Promise<string> => readContract.city();
+
+/** The plot as one account sees it: hidden text is for its writer and the city's owner. */
+export function seenBy(account: string, cityOwner: string, plot: PlotState): PlotState {
+  if (!plot.hidden || (account && (account === cityOwner || account === plot.owner))) return plot;
+  const billboard = { name: "Resident", message: "The city's owner hid this message.", link: "" };
+  return { ...plot, billboard };
+}
+
 export async function loadPlots(): Promise<PlotState[]> {
   const count = (await readContract.plotCount()).toNumber();
   const pages = await Promise.all(
@@ -58,6 +70,7 @@ export async function loadPlots(): Promise<PlotState[]> {
       message: readText(plot.billboard, "message"),
       link: readText(plot.billboard, "link"),
     },
+    hidden: plot.hidden,
   }));
 }
 
@@ -210,6 +223,12 @@ export const buyPlot = (wallet: Wallet, id: number, price: string, { name, messa
 
 export const saveBillboard = (wallet: Wallet, id: number, { name, message, link }: Billboard) =>
   send(wallet, "setBillboard", [id, name, message, link]);
+
+/* Only the city's owner can do these two. The contract refuses anyone else. */
+export const setHidden = (wallet: Wallet, id: number, hidden: boolean) =>
+  send(wallet, "setHidden", [id, hidden]);
+
+export const revertSale = (wallet: Wallet, id: number) => send(wallet, "revertSale", [id]);
 
 /* The contract checks the same limits. */
 export const NAME_MAX = 20;

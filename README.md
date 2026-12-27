@@ -13,11 +13,22 @@ This starts a blockchain on your own computer, deploys the contract and opens th
 
 ## How the city works
 
-- **Each plot is sold once.** It stays with its first owner, who can change its billboard at any time.
-- **There are always 12 plots for sale.** Every purchase opens a new one at the edge of the city.
+- **Each plot is sold once.** It stays with its first owner, who can change its billboard at any time. Only the city's owner can undo a sale.
+- **There are always at least 12 plots for sale.** Purchases open new ones at the edge of the city.
 - **There are 16 kinds of plot.** Ten ordinary ones, such as parks, water parks and banks, keep coming back. The six landmarks, such as the Burj Khalifa and the Eiffel Tower, exist once.
 - **Prices follow demand.** Buying a plot raises the price of its kind by 30 points. Other ordinary kinds drop by 3, and unsold landmarks climb by 3. A price stays between half and three times its usual level.
 - **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link. A bought building always shows its owner's name. Click it to see the billboard.
+
+Anyone can look around and read billboards without a wallet.
+
+## The city's owner
+
+The account that deploys the contract owns the city and is paid for every plot. The contract lets only that account do two things. Connect it and click a bought building to find them.
+
+- **Hide billboard** replaces the name, message and link with a notice for visitors, until the owner shows them again. The text itself stays readable on the blockchain.
+- **Revert sale** takes the plot back without a refund, clears its billboard and puts it up for sale at the current price.
+
+On the local blockchain the owner is Hardhat's first account.
 
 ## Wallets
 

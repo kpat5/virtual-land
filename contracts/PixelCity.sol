@@ -4,9 +4,10 @@ pragma solidity ^0.8.17;
 
 import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 
-/// A city that never runs out of plots. Each plot is sold once, for good, and
-/// its owner writes on its billboard. Every sale opens another plot and moves
-/// the prices of the ones that are left.
+/// A city that never runs out of plots. Each plot is sold once and its owner
+/// writes on its billboard. Sales open more plots and move the prices of the
+/// ones that are left. Whoever deployed the city can hide a billboard, or take
+/// a plot back and put it up for sale again.
 contract PixelCity is ERC721 {
     struct Billboard {
         string name;
@@ -20,9 +21,10 @@ contract PixelCity is ERC721 {
         uint256 price; // What it costs now, or what its owner paid
         uint256 demand; // The kind's current price, in percent of its usual one
         Billboard billboard;
+        bool hidden; // The city asks apps not to show the billboard
     }
 
-    /// How many plots are for sale at any time.
+    /// At least this many plots are for sale at any time.
     uint256 public constant OPEN_PLOTS = 12;
 
     // Kinds 0 to 9 are ordinary and come round again and again. Kinds 10 to 15
@@ -38,13 +40,23 @@ contract PixelCity is ERC721 {
     uint16 private constant DRIFT = 3; // Down for other kinds, up for landmarks
 
     address payable public immutable city;
-    uint256 public sold;
+    /// Plots 0 to plotCount - 1 exist.
+    uint256 public plotCount = OPEN_PLOTS;
+    uint256 private owned;
     uint16[KINDS] private demand;
     mapping(uint256 => uint256) private paid;
     mapping(uint256 => Billboard) private billboards;
+    mapping(uint256 => bool) private hidden;
 
     event PlotBought(uint256 indexed id, address indexed buyer, uint256 kind, uint256 price);
     event BillboardChanged(uint256 indexed id);
+    event BillboardHidden(uint256 indexed id, bool hidden);
+    event SaleReverted(uint256 indexed id, address indexed buyer);
+
+    modifier onlyCity() {
+        require(msg.sender == city, "Only the city's owner can do this");
+        _;
+    }
 
     constructor() ERC721("Pixel City Plots", "PIXEL") {
         city = payable(msg.sender);
@@ -52,11 +64,6 @@ contract PixelCity is ERC721 {
     }
 
     /* ---------- Reading the city ---------- */
-
-    /// Plots 0 to plotCount() - 1 exist.
-    function plotCount() public view returns (uint256) {
-        return sold + OPEN_PLOTS;
-    }
 
     /// Every fourth plot is a landmark, until each has had its turn.
     function kindOf(uint256 _id) public pure returns (uint256) {
@@ -75,12 +82,19 @@ contract PixelCity is ERC721 {
 
     /// The plots from _from up to, but not including, _to.
     function getPlots(uint256 _from, uint256 _to) external view returns (Plot[] memory plots) {
-        if (_to > plotCount()) _to = plotCount();
+        if (_to > plotCount) _to = plotCount;
         if (_from >= _to) return plots;
         plots = new Plot[](_to - _from);
         for (uint256 id = _from; id < _to; id++) {
             uint256 kind = kindOf(id);
-            plots[id - _from] = Plot(_ownerOf(id), kind, priceOf(id), demand[kind], billboards[id]);
+            plots[id - _from] = Plot(
+                _ownerOf(id),
+                kind,
+                priceOf(id),
+                demand[kind],
+                billboards[id],
+                hidden[id]
+            );
         }
     }
 
@@ -99,14 +113,16 @@ contract PixelCity is ERC721 {
         string calldata _message,
         string calldata _link
     ) external payable {
-        require(_id < plotCount(), "This plot does not exist yet");
+        require(_id < plotCount, "This plot does not exist yet");
         require(!_exists(_id), "This plot is already owned");
         uint256 price = priceOf(_id);
         require(msg.value >= price, "The price has just gone up. Please try again");
 
         paid[_id] = price;
         write(_id, _name, _message, _link);
-        sold++;
+        owned++;
+        // A plot that was taken back is one more for sale, so none opens then.
+        if (plotCount - owned < OPEN_PLOTS) plotCount++;
         moveDemand(kindOf(_id));
         _mint(msg.sender, _id);
         emit PlotBought(_id, msg.sender, kindOf(_id), price);
@@ -128,6 +144,31 @@ contract PixelCity is ERC721 {
         require(_ownerOf(_id) == msg.sender, "Only the owner can change this billboard");
         write(_id, _name, _message, _link);
     }
+
+    /* ---------- For the city's owner ---------- */
+
+    /// Hides a billboard, or shows it again. It stays hidden when the plot's
+    /// owner changes the text. The text can still be read on the blockchain.
+    function setHidden(uint256 _id, bool _hidden) external onlyCity {
+        require(_exists(_id), "This plot is not owned");
+        hidden[_id] = _hidden;
+        emit BillboardHidden(_id, _hidden);
+    }
+
+    /// Takes a plot from its owner and puts it up for sale again, with an empty
+    /// billboard and at the current price. The buyer gets no money back.
+    function revertSale(uint256 _id) external onlyCity {
+        require(_exists(_id), "This plot is not owned");
+        address buyer = _ownerOf(_id);
+        _burn(_id);
+        owned--;
+        delete paid[_id];
+        delete billboards[_id];
+        delete hidden[_id];
+        emit SaleReverted(_id, buyer);
+    }
+
+    /* ---------- Helpers ---------- */
 
     function write(
         uint256 _id,
@@ -173,14 +214,14 @@ contract PixelCity is ERC721 {
         demand = next;
     }
 
-    /// A plot is bought once and stays with its owner, so deeds cannot move.
+    /// Deeds cannot move to another owner. Only revertSale can end one.
     function _beforeTokenTransfer(
         address _from,
         address _to,
         uint256 _firstId,
         uint256 _batchSize
     ) internal override {
-        require(_from == address(0), "A plot stays with its first owner");
+        require(_from == address(0) || _to == address(0), "A plot stays with its first owner");
         super._beforeTokenTransfer(_from, _to, _firstId, _batchSize);
     }
 }

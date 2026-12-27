@@ -165,4 +165,67 @@ describe("PixelCity", function () {
       }
     });
   });
+
+  describe("The city's owner", function () {
+    const ONLY_CITY = "Only the city's owner can do this";
+
+    it("is the only one who can hide billboards or revert sales", async function () {
+      const { city, alice, bob } = await loadFixture(aliceOwnsThePark);
+      for (const who of [alice, bob]) {
+        await expect(city.connect(who).setHidden(PARK, true)).to.be.revertedWith(ONLY_CITY);
+        await expect(city.connect(who).revertSale(PARK)).to.be.revertedWith(ONLY_CITY);
+      }
+      expect(await city.ownerOf(PARK)).to.equal(alice.address);
+    });
+
+    it("hides a billboard until it is shown again, whatever the text", async function () {
+      const { city, alice } = await loadFixture(aliceOwnsThePark);
+      const isHidden = async () => (await city.getPlots(0, 1))[0].hidden;
+      expect(await isHidden()).to.equal(false);
+      await city.setHidden(PARK, true);
+      await city.connect(alice).setBillboard(PARK, ...HELLO);
+      expect(await isHidden()).to.equal(true);
+      await city.setHidden(PARK, false);
+      expect(await isHidden()).to.equal(false);
+    });
+
+    it("reverts a sale without a refund and sells the plot again", async function () {
+      const { city, owner, alice, bob, buy } = await loadFixture(aliceOwnsThePark);
+      await city.setHidden(PARK, true);
+      await expect(city.revertSale(PARK)).to.changeEtherBalances([alice, city], [0, 0]);
+      const [plot] = await city.getPlots(0, 1);
+      expect(plot.owner).to.equal(NOBODY);
+      expect(plot.price).to.equal(ether(0.0026));
+      expect([...plot.billboard]).to.deep.equal(["", "", ""]);
+      expect(plot.hidden).to.equal(false);
+      await expect(city.connect(alice).setBillboard(PARK, ...HELLO)).to.be.reverted;
+
+      await expect(() => buy(bob, PARK)).to.changeEtherBalance(owner, ether(0.0026));
+      expect(await city.ownerOf(PARK)).to.equal(bob.address);
+    });
+
+    it("keeps every other plot, and never has fewer than 12 for sale", async function () {
+      const { city, alice, bob, buy } = await loadFixture(deployCity);
+      const forSale = async () => (await allPlots(city)).filter((p) => p.owner === NOBODY).length;
+      for (let id = 0; id < 5; id++) await buy(alice, id);
+      await city.revertSale(1);
+      await city.revertSale(2);
+      expect(await forSale()).to.equal(14);
+      expect(await city.ownerOf(4)).to.equal(alice.address);
+      for (const id of [2, 1, 5, 16]) {
+        await buy(bob, id);
+        expect(await forSale()).to.be.at.least(12);
+      }
+      expect(await forSale()).to.equal(12);
+      expect(await city.plotCount()).to.equal(19);
+    });
+
+    it("can't hide or revert a plot that nobody owns", async function () {
+      const { city } = await loadFixture(deployCity);
+      for (const id of [PARK, 500]) {
+        await expect(city.setHidden(id, true)).to.be.revertedWith("This plot is not owned");
+        await expect(city.revertSale(id)).to.be.revertedWith("This plot is not owned");
+      }
+    });
+  });
 });
