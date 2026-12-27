@@ -22,9 +22,9 @@ function ToastItem({
   onDismiss: (id: number) => void;
 }) {
   useEffect(() => {
-    const timer = setTimeout(() => onDismiss(toast.id), 5000);
+    const timer = setTimeout(() => onDismiss(toast.id), toast.type === "error" ? 12000 : 5000);
     return () => clearTimeout(timer);
-  }, [toast.id, onDismiss]);
+  }, [toast.id, toast.type, onDismiss]);
 
   return (
     <div className={`${styles.toast} ${styles[toast.type]}`}>

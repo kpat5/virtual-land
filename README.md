@@ -17,14 +17,14 @@ This starts a blockchain on your own computer, deploys the contract and opens th
 - **There are always 12 plots for sale.** Every purchase opens a new one at the edge of the city.
 - **There are 16 kinds of plot.** Ten ordinary ones, such as parks, water parks and banks, keep coming back. The six landmarks, such as the Burj Khalifa and the Eiffel Tower, exist once.
 - **Prices follow demand.** Buying a plot raises the price of its kind by 30 points. Other ordinary kinds drop by 3, and unsold landmarks climb by 3. A price stays between half and three times its usual level.
-- **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link.
+- **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link. Click a building to see its billboard.
 
 ## Wallets
 
 - **Test wallets** come with the local blockchain and hold test ETH. Choose one under **Connect wallet**. Use the second one to be another resident.
 - **MetaMask** is switched to the local network when you connect. Its account needs test ETH from the local blockchain before it can buy.
 
-Stopping the local blockchain clears all ownership. If MetaMask then reports a wrong nonce, clear its activity data under Settings, Advanced.
+Stopping the local blockchain clears all ownership. If MetaMask then reports a wrong nonce, clear its activity and nonce data in its settings, under Developer tools (Advanced in older versions).
 
 ## Where things are
 

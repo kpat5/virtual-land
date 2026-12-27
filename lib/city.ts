@@ -260,29 +260,6 @@ function fit(text: string, width: number) {
   return letters.join("") + "..";
 }
 
-/** Breaks a message into lines, splitting words that are wider than a line. */
-function wrap(text: string, width: number) {
-  const lines: string[] = [];
-  let line = "";
-  for (const word of text.split(" ")) {
-    const longer = line ? `${line} ${word}` : word;
-    if (measure(longer) <= width) {
-      line = longer;
-      continue;
-    }
-    if (line) lines.push(line);
-    line = "";
-    for (const letter of Array.from(word)) {
-      if (measure(line + letter) > width) {
-        lines.push(line);
-        line = "";
-      }
-      line += letter;
-    }
-  }
-  return line ? [...lines, line] : lines;
-}
-
 const even = (n: number) => Math.ceil(n / 2) * 2;
 const POST = 6;
 
@@ -315,7 +292,6 @@ function tag(w: number, draw: (g: CanvasRenderingContext2D) => void) {
 const SCREEN = "#241b3d";
 const TICKER_W = 56;
 const TICKER_H = 12;
-const FULL_W = 136;
 
 function newSprite() {
   const sprite = new T.Sprite(new T.SpriteMaterial({ depthTest: false, transparent: true }));
@@ -347,13 +323,12 @@ function covers(a: Box, b: Box, gap: number) {
 }
 
 /**
- * One plot's sign. For sale it is a price tag. Once owned it is a billboard
- * with the owner's name and their message running underneath, which opens up to
- * show the whole message while the plot is chosen or pointed at.
+ * One plot's sign. For sale it is a price tag. Once owned it is a small
+ * billboard, with the owner's name and their message running underneath, which
+ * only shows while the plot is chosen. The plot's card has the whole message.
  */
 class Sign {
   readonly small = newSprite();
-  readonly full = newSprite();
   readonly ticker = newSprite();
   private shown = "";
   private isBoard = false;
@@ -364,7 +339,7 @@ class Sign {
   }
 
   get sprites() {
-    return [this.small, this.full, this.ticker];
+    return [this.small, this.ticker];
   }
 
   update(plot: CityPlot, force = false) {
@@ -397,16 +372,6 @@ class Sign {
     ticker.wrapS = T.RepeatWrapping;
     ticker.repeat.x = TICKER_W / this.tickerLength;
     setTexture(this.ticker, ticker);
-
-    const lines = wrap(message, FULL_W - 14);
-    const h = even(24 + lines.length * 12);
-    setTexture(
-      this.full,
-      panel(FULL_W, h, frame, SCREEN, (g) => {
-        write(g, fit(name, FULL_W - 14), 7, 11, "#ffd166");
-        lines.forEach((line, i) => write(g, line, 7, 25 + i * 12, "#fff3dc"));
-      })
-    );
   }
 
   /**
@@ -414,26 +379,22 @@ class Sign {
    * hidden where it would cover one of the signs already `placed`.
    */
   place(foot: T.Vector3, view: View, time: number, active: boolean, order: number, placed: Box[]) {
-    const open = active && this.isBoard;
-
     const at = foot.clone().project(view.camera);
     let x = Math.round(((at.x + 1) / 2) * view.w);
     let y = Math.round(((at.y + 1) / 2) * view.h);
-    const main = open ? this.full : this.small;
-    const { w, h } = sizeOf(main);
+    const { w, h } = sizeOf(this.small);
     // The tallest towers would push their signs off the top.
     y = Math.min(view.h - h, y);
-    if (open) {
-      // An opened billboard stays on screen, below the page's header.
+    if (this.isBoard) {
+      // A billboard stays on screen, below the page's header.
       x = Math.min(view.w - w / 2 - 4, Math.max(w / 2 + 4, x));
       y = Math.min(view.h - h - view.header, Math.max(4, y));
     }
     const box = { x: x - w / 2, y, w, h };
     if (!active && placed.some((other) => covers(box, other, view.gap))) return this.hide();
     placed.push(box);
-    this.small.visible = !open;
-    this.ticker.visible = this.isBoard && !open;
-    this.full.visible = open;
+    this.small.visible = true;
+    this.ticker.visible = this.isBoard;
     if (!this.isBoard) y += Math.round(Math.sin(time * 2 + foot.x + foot.z) + 1);
 
     const put = (sprite: T.Sprite, px: number, py: number, sw: number, sh: number, rank: number) => {
@@ -442,7 +403,7 @@ class Sign {
       sprite.renderOrder = rank;
     };
     const rank = active ? 100000 : order * 2;
-    put(main, x, y + h / 2, w, h, rank);
+    put(this.small, x, y + h / 2, w, h, rank);
     if (this.ticker.visible) {
       put(this.ticker, x, y + POST + 4 + TICKER_H / 2, TICKER_W, TICKER_H, rank + 1);
       this.ticker.material.map!.offset.x = (Math.floor(time * 16) % this.tickerLength) / this.tickerLength;
@@ -792,18 +753,19 @@ export function createCity({ sky, scene: canvas, onPick }: Options): City {
     settled = false;
   }
 
-  /** Where signs compete for room, billboards go first, then the plots in front. */
+  /** Where signs compete for room, the plot in use goes first, then the ones in front. */
   function placeSigns(active: number) {
     const depth = (plot: Plot) => plot.x * Math.sin(angle) + plot.z * Math.cos(angle);
-    const rank = (index: number) =>
-      (index === active ? 2e6 : shown[index]?.board ? 1e6 : 0) + depth(plots[index]);
+    const rank = (index: number) => (index === active ? 1e6 : 0) + depth(plots[index]);
     const placed: Box[] = [];
     plots
       .map((_, index) => index)
       .sort((a, b) => rank(b) - rank(a))
       .forEach((index, order) => {
         const plot = plots[index];
-        if (!isBuilt(plot, now)) return plot.sign.hide();
+        // Pointing at an owned plot doesn't open its billboard. Choosing it does.
+        const closed = !!shown[index]?.board && index !== selected;
+        if (closed || !isBuilt(plot, now)) return plot.sign.hide();
         const foot = new T.Vector3(plot.x, GROUND + plot.signHeight * plot.height, plot.z);
         plot.sign.place(foot, view, now, index === active, plots.length - order, placed);
       });
@@ -818,7 +780,7 @@ export function createCity({ sky, scene: canvas, onPick }: Options): City {
     );
     raycaster.setFromCamera(point, camera);
     // Signs are drawn over everything, so the front one also wins the click.
-    const signs = plots.flatMap(({ sign }) => [sign.small, sign.full]).filter((s) => s.visible);
+    const signs = plots.map(({ sign }) => sign.small).filter((s) => s.visible);
     const hit =
       raycaster.intersectObjects(signs).sort((a, b) => b.object.renderOrder - a.object.renderOrder)[0] ||
       raycaster.intersectObjects(plots.map((p) => p.group))[0];

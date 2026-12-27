@@ -77,16 +77,21 @@ export default function Home() {
     const ethereum = metaMask();
     if (!usesMetaMask || !ethereum?.on) return;
     const onAccounts = async (next: string[]) => {
-      if (!next.length) return setWallet(undefined);
+      if (!next.length) {
+        setWallet(undefined);
+        return notify("MetaMask is locked or disconnected. Connect it again to buy.");
+      }
       try {
         setWallet(await connectMetaMask());
-      } catch {
+      } catch (err) {
+        console.error(err);
         setWallet(undefined);
+        notify(explainError(err), "error");
       }
     };
     ethereum.on("accountsChanged", onAccounts);
     return () => ethereum.removeListener?.("accountsChanged", onAccounts);
-  }, [usesMetaMask]);
+  }, [usesMetaMask, notify]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

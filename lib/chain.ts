@@ -75,51 +75,141 @@ export function testWallet(address: string): Wallet {
   return { kind: "test", address, signer: local.getSigner(address) };
 }
 
+/** An error whose text is already written for the person using the app. */
+const problem = (text: string) => Object.assign(new Error(text), { problem: text });
+
+const OFFLINE = "The local blockchain isn't running. Start it with: npm run city";
+
+/** Every object inside an error. Wallets and ethers wrap the real cause deeply. */
+function layers(err: any, depth = 0): any[] {
+  if (!err || typeof err !== "object" || depth > 6) return [];
+  const inner = [err.error, err.data, err.originalError, err.cause];
+  return [err, ...inner.flatMap((e) => layers(e, depth + 1))];
+}
+const hasCode = (err: any, ...codes: (string | number)[]) =>
+  layers(err).some((layer) => codes.includes(layer.code));
+const wasRejected = (err: any) => hasCode(err, 4001, "ACTION_REJECTED");
+
+async function requireLocalChain() {
+  try {
+    await local.send("eth_chainId", []);
+  } catch {
+    throw problem(OFFLINE);
+  }
+}
+
 async function switchToLocalNetwork() {
   const ethereum = metaMask();
   try {
-    await ethereum.request({
-      method: "wallet_switchEthereumChain",
-      params: [{ chainId: CHAIN_HEX }],
-    });
-  } catch (err: any) {
-    const code = err?.data?.originalError?.code ?? err?.code;
-    if (code !== 4902) throw err;
-    await ethereum.request({
-      method: "wallet_addEthereumChain",
-      params: [
-        {
-          chainId: CHAIN_HEX,
-          chainName: "Virtual Land (local)",
-          rpcUrls: [rpcUrl],
-          nativeCurrency: { name: "Test Ether", symbol: "ETH", decimals: 18 },
-        },
-      ],
-    });
+    try {
+      await ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: CHAIN_HEX }],
+      });
+    } catch (err: any) {
+      if (!hasCode(err, 4902)) throw err;
+      await ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: CHAIN_HEX,
+            chainName: "Virtual Land (local)",
+            rpcUrls: [rpcUrl],
+            nativeCurrency: { name: "Test Ether", symbol: "ETH", decimals: 18 },
+          },
+        ],
+      });
+    }
+  } catch (err) {
+    if (!wasRejected(err)) throw err;
+    throw problem("You declined the network change. The city needs MetaMask to use its local test network.");
   }
+}
+
+/** MetaMask may know this chain id from another project, at another address. */
+async function requireCity(provider: ethers.providers.Provider) {
+  if ((await provider.getCode(cityAddress)) !== "0x") return;
+  throw problem(
+    `MetaMask can't find the city. Set the address (RPC URL) of its network ${CHAIN_ID} to ${rpcUrl}`
+  );
 }
 
 export async function connectMetaMask(): Promise<Wallet> {
   const ethereum = metaMask();
-  await ethereum.request({ method: "eth_requestAccounts" });
+  await requireLocalChain();
+  try {
+    await ethereum.request({ method: "eth_requestAccounts" });
+  } catch (err) {
+    if (!wasRejected(err)) throw err;
+    throw problem("You declined to connect MetaMask.");
+  }
   await switchToLocalNetwork();
-  const signer = new ethers.providers.Web3Provider(ethereum, "any").getSigner();
+  const provider = new ethers.providers.Web3Provider(ethereum, "any");
+  await requireCity(provider);
+  const signer = provider.getSigner();
   return { kind: "metamask", address: await signer.getAddress(), signer };
 }
 
-async function send(wallet: Wallet, method: string, ...args: unknown[]) {
-  // The person may have changed network in MetaMask since connecting.
-  if (wallet.kind === "metamask") await switchToLocalNetwork();
+/** Rounded up, so that it never reads as less than what is needed. */
+const inEth = (wei: ethers.BigNumber) => {
+  const step = ethers.utils.parseUnits("0.0001", 18);
+  return ethers.utils.formatEther(wei.add(step).sub(1).div(step).mul(step)).replace(/\.0$/, "");
+};
+
+/**
+ * Tries a transaction without sending it. The local blockchain names the exact
+ * reason for a refusal, where MetaMask often only reports an internal error.
+ */
+async function rehearse(address: string, method: string, args: unknown[], value: ethers.BigNumber) {
+  const balance = await local.getBalance(address);
+  const tooPoor = (needed: ethers.BigNumber) =>
+    problem(
+      `This wallet has ${ethers.utils.formatEther(balance.div(1e12).mul(1e12)).replace(/\.0$/, "")} test ETH and needs about ${inEth(needed)}. ` +
+        "Real ETH doesn't count here. Test wallets come with test ETH."
+    );
+  if (balance.lt(value)) throw tooPoor(value);
+  const overrides = { from: address, value };
+  await readContract.callStatic[method](...args, overrides);
+  const [gas, gasPrice] = await Promise.all([
+    readContract.estimateGas[method](...args, overrides),
+    local.getGasPrice(),
+  ]);
+  const needed = value.add(gas.mul(gasPrice));
+  if (balance.lt(needed)) throw tooPoor(needed);
+}
+
+async function send(wallet: Wallet, method: string, args: unknown[], value = ethers.constants.Zero) {
+  await requireLocalChain();
+  if (wallet.kind === "metamask") {
+    const accounts: string[] = await metaMask().request({ method: "eth_accounts" });
+    if (accounts[0]?.toLowerCase() !== wallet.address.toLowerCase()) {
+      throw problem("MetaMask is locked or uses another account. Unlock it and connect again.");
+    }
+    // The person may have changed network in MetaMask since connecting.
+    await switchToLocalNetwork();
+    await requireCity(wallet.signer.provider!);
+  }
+  await rehearse(wallet.address, method, args, value);
   const contract = new ethers.Contract(cityAddress, artifact.abi, wallet.signer);
-  const tx = await contract[method](...args);
-  await tx.wait();
+  const tx = await contract[method](...args, { value });
+  try {
+    await tx.wait();
+  } catch (err: any) {
+    // Speeding a transaction up in MetaMask replaces it with an equal one.
+    if (err?.code === "TRANSACTION_REPLACED") {
+      if (!err.cancelled && err.receipt?.status === 1) return;
+      if (err.cancelled) throw problem("You cancelled the transaction in MetaMask. Nothing was changed.");
+    }
+    if (!err?.receipt) throw err;
+    throw problem("The blockchain refused the transaction. The plot or its price may have just changed.");
+  }
 }
 
 export const buyPlot = (wallet: Wallet, id: number, price: string, { name, message, link }: Billboard) =>
-  send(wallet, "buy", id, name, message, link, { value: ethers.utils.parseEther(price) });
+  send(wallet, "buy", [id, name, message, link], ethers.utils.parseEther(price));
 
 export const saveBillboard = (wallet: Wallet, id: number, { name, message, link }: Billboard) =>
-  send(wallet, "setBillboard", id, name, message, link);
+  send(wallet, "setBillboard", [id, name, message, link]);
 
 /* The contract checks the same limits. */
 export const NAME_MAX = 20;
@@ -146,26 +236,28 @@ export function cleanLink(text: string): string | undefined {
 }
 
 export function explainError(err: any): string {
-  if (err?.code === "ACTION_REJECTED" || err?.code === 4001) {
-    return "You cancelled the request in your wallet.";
+  if (err?.problem) return err.problem;
+  if (wasRejected(err)) return "You cancelled the request in your wallet. Nothing was changed.";
+  if (hasCode(err, -32002)) return "MetaMask already has a request open. Click its icon to answer it.";
+  if (hasCode(err, 4100)) return "MetaMask hasn't allowed this account here. Connect it again.";
+
+  const messages = layers(err)
+    .flatMap(({ reason, message }) => [reason, message])
+    .filter((text): text is string => typeof text === "string");
+  const text = messages.join("\n");
+  const reason = /reverted with reason string (['"])(.+?)\1|execution reverted: ([^"\n]+)/.exec(text);
+  if (reason) return (reason[2] || reason[3]).trim();
+  if (/nonce/i.test(text)) {
+    return "MetaMask remembers an earlier city. In its settings, under Developer tools or Advanced, clear the activity and nonce data. Then try again.";
   }
-  if (err?.code === -32002) {
-    return "MetaMask already has a request open. Check its window.";
-  }
-  const text = [
-    err?.reason,
-    err?.error?.message,
-    err?.error?.error?.message,
-    err?.data?.message,
-    err?.message,
-  ].join(" ");
-  const reason = /reverted with reason string '([^']+)'|execution reverted: ([^"]+)/.exec(text);
-  if (reason) return (reason[1] || reason[2]).trim();
   if (/insufficient funds|doesn't have enough funds/i.test(text)) {
-    return "This wallet doesn't have enough test ETH.";
+    return "This wallet doesn't have enough test ETH. Test wallets come with some.";
   }
-  if (/could not detect network|failed to fetch|missing response/i.test(text)) {
-    return "The local blockchain isn't running. Start it with: npm run city";
+  if (hasCode(err, 4900, 4901) || /could not detect network|failed to fetch|missing response/i.test(text)) {
+    return "MetaMask can't reach the local blockchain. Check that npm run city is running, then try again.";
   }
-  return "That didn't go through. Please try again.";
+  // Better the wallet's own words than none. The innermost say the most.
+  const own = messages.filter((m) => !/internal json-rpc error|internal error/i.test(m)).pop();
+  if (!own) return "The wallet reported an error without a reason. Please try again.";
+  return `The wallet answered: ${own.length > 160 ? `${own.slice(0, 160)}...` : own}`;
 }
