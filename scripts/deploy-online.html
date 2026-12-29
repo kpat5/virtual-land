@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Put the city online</title>
+    <style>
+      body { max-width: 560px; margin: 48px auto; padding: 0 20px; font: 17px/1.5 system-ui, sans-serif; background: #fff3dc; color: #2b2140; }
+      button { min-height: 48px; padding: 0 20px; border: 3px solid #2b2140; background: #d9432b; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      code { overflow-wrap: anywhere; font-weight: 600; }
+      a { color: #17655f; }
+      #status { min-height: 3em; }
+    </style>
+  </head>
+  <body>
+    <h1>Put the city online</h1>
+    <p>The account you choose here owns the city for good. Only it can hide messages and revert sales, and it receives the test ETH from every sale.</p>
+    <p id="account"></p>
+    <button id="go">Connect MetaMask</button>
+    <p id="status" role="status"></p>
+    <script>
+      /*SETTINGS*/
+      const byId = (id) => document.getElementById(id);
+      const go = byId("go");
+      const say = (text) => (byId("status").textContent = text);
+      const hex = (n) => "0x" + n.toString(16);
+      const ask = (method, params = []) => window.ethereum.request({ method, params });
+      const eth = (wei) => (Number(wei) / 1e18).toFixed(6);
+      let account = "";
+
+      async function switchNetwork() {
+        try {
+          await ask("wallet_switchEthereumChain", [{ chainId: hex(settings.chainId) }]);
+        } catch (err) {
+          if ((err?.data?.originalError?.code ?? err?.code) !== 4902) throw err;
+          await ask("wallet_addEthereumChain", [{
+            chainId: hex(settings.chainId),
+            chainName: settings.name,
+            rpcUrls: settings.rpcUrls,
+            blockExplorerUrls: [settings.explorerUrl],
+            nativeCurrency: { name: "Test Ether", symbol: "ETH", decimals: 18 },
+          }]);
+        }
+        if (Number(await ask("eth_chainId")) !== settings.chainId) throw new Error(`MetaMask isn't on ${settings.name}.`);
+      }
+
+      async function connect() {
+        [account] = await ask("eth_requestAccounts");
+        await switchNetwork();
+        byId("account").innerHTML = "Account: <code></code>";
+        byId("account").querySelector("code").textContent = account;
+        if (settings.publicAccounts.includes(account.toLowerCase())) {
+          account = "";
+          throw new Error("This is a shared test account whose key is public, so anyone could control your city. Choose your new account in MetaMask, then connect again.");
+        }
+        const [balance, gas, price] = await Promise.all([
+          ask("eth_getBalance", [account, "latest"]),
+          ask("eth_estimateGas", [{ from: account, data: settings.bytecode }]),
+          ask("eth_gasPrice"),
+        ]);
+        // Twice the estimate, for the network's extra fee and price changes.
+        const needed = BigInt(gas) * BigInt(price) * 2n;
+        if (BigInt(balance) < needed) {
+          account = "";
+          say(`This account has ${eth(balance)} test ETH and needs about ${eth(needed)}. `);
+          const link = Object.assign(document.createElement("a"), { href: settings.faucetUrl, target: "_blank", rel: "noopener", textContent: "Get free test ETH" });
+          byId("status").append(link, ", then connect again.");
+          return;
+        }
+        go.textContent = "Put the city online with this account";
+        say(`This costs about ${eth(BigInt(gas) * BigInt(price))} test ETH. MetaMask will ask you to confirm.`);
+      }
+
+      async function deploy() {
+        await switchNetwork();
+        const [now] = await ask("eth_accounts");
+        if (now?.toLowerCase() !== account.toLowerCase()) {
+          account = "";
+          go.textContent = "Connect MetaMask";
+          throw new Error("MetaMask now uses another account. Connect again to see which one.");
+        }
+        say("Waiting for you to confirm in MetaMask...");
+        const hash = await ask("eth_sendTransaction", [{ from: account, data: settings.bytecode }]);
+        say("Sent. Waiting for the network...");
+        const res = await fetch("/done", { method: "POST", headers: { "x-token": settings.token }, body: hash });
+        const result = await res.json();
+        if (result.error) throw new Error(`${result.error} Transaction: ${hash}`);
+        go.remove();
+        say(`Done. The city is online at ${result.address}. You can close this page and tell Claude.`);
+      }
+
+      go.onclick = async () => {
+        if (!window.ethereum) return say("MetaMask isn't in this browser. Open this page in the browser that has it.");
+        go.disabled = true;
+        try {
+          await (account ? deploy() : connect());
+        } catch (err) {
+          console.error(err);
+          say(err?.code === 4001 ? "You cancelled the request in MetaMask. Nothing was changed." : err?.message || "Something went wrong.");
+        }
+        go.disabled = false;
+      };
+    </script>
+  </body>
+</html>

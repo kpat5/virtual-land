@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "city": "node scripts/start-city.js",
+    "city:online": "node scripts/deploy-online.js",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -11,7 +12,6 @@
     "test": "hardhat test"
   },
   "dependencies": {
-    "@next/font": "13.1.6",
     "@openzeppelin/contracts": "^4.9.6",
     "@react-three/drei": "^9.56.25",
     "@react-three/fiber": "^8.11.2",
@@ -19,9 +19,9 @@
     "@types/react": "18.0.28",
     "@types/react-dom": "18.0.11",
     "eslint": "8.34.0",
-    "eslint-config-next": "13.1.6",
+    "eslint-config-next": "^13.5.11",
     "ethers": "5.7.0",
-    "next": "13.1.6",
+    "next": "^13.5.11",
     "react": "^18.2.0",
     "react-dom": "18.2.0",
     "three": "^0.149.0",
@@ -33,7 +33,6 @@
     "@types/three": "^0.149.0",
     "autoprefixer": "^10.4.14",
     "hardhat": "^2.12.7",
-    "next-transpile-modules": "^10.0.0",
     "postcss": "^8.4.21",
     "tailwindcss": "^3.4.19"
   }

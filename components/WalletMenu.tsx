@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { shortAddress } from "./PlotCard";
+import { network } from "../lib/network";
 import styles from "../styles/City.module.css";
 
 type Props = {
@@ -47,6 +48,14 @@ export default function WalletMenu(props: Props) {
               <small>{shortAddress(address)}</small>
             </button>
           ))}
+          {network.faucetUrl && (
+            <p>
+              The city runs on {network.name}, a test network. It uses no real money.{" "}
+              <a href={network.faucetUrl} target="_blank" rel="noopener noreferrer">
+                Get free test ETH
+              </a>
+            </p>
+          )}
           {account && <button onClick={props.onDisconnect}>Disconnect</button>}
         </div>
       )}

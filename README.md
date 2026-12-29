@@ -38,6 +38,16 @@ On the local blockchain the owner is Hardhat's first account.
 
 Stopping the local blockchain clears all ownership. If MetaMask then reports a wrong nonce, clear its activity and nonce data in its settings, under Developer tools (Advanced in older versions).
 
+## Put it online
+
+The published site uses Base Sepolia, a public test network where ETH is free and has no value. `online.json` holds its settings and the city's address.
+
+1. Run `npm run city:online` and open the page it names in the browser that has MetaMask. The account you choose there owns the city for good, so use a new one. Its key never leaves MetaMask.
+2. Commit and push `online.json`.
+3. Host the repository on any service that runs Next.js, such as Vercel. `npm run build` uses the public city, and `npm run dev` uses the one on your computer. Set `NEXT_PUBLIC_NETWORK` to `online` or `local` to choose yourself.
+
+A changed contract needs `npm run city:online -- --again`, which starts a new, empty city.
+
 ## Where things are
 
 | Path | What it does |
@@ -47,6 +57,7 @@ Stopping the local blockchain clears all ownership. If MetaMask then reports a w
 | `lib/buildings.ts` | Draws each kind of building |
 | `lib/city.ts` | Draws the sky, the island and the billboards |
 | `lib/chain.ts` | Wallets and contract calls |
+| `lib/network.ts` | Chooses the public city or the one on this computer |
 
 To add a kind, extend the lists in the contract, `lib/catalog.ts` and `lib/buildings.ts` together, in the same order.
 

@@ -11,6 +11,7 @@ import {
   loadCityOwner,
   loadPlots,
   metaMask,
+  OFFLINE,
   PlotState,
   revertSale,
   saveBillboard,
@@ -21,10 +22,12 @@ import {
   Wallet,
 } from "../lib/chain";
 import { KINDS } from "../lib/catalog";
+import { isOnline } from "../lib/network";
 import { CityPlot, Mood, MOODS } from "../lib/city";
 import styles from "../styles/City.module.css";
 
-const REFRESH_MS = 5000;
+// The public test network limits how often each visitor may ask.
+const REFRESH_MS = isOnline ? 15000 : 5000;
 const LISTS = ["For sale", "Residents"] as const;
 
 const toCityPlot = ({ kind, owner, price, billboard }: PlotState, account: string): CityPlot =>
@@ -78,7 +81,7 @@ export default function Home() {
 
   useEffect(() => {
     refresh();
-    const timer = setInterval(refresh, REFRESH_MS);
+    const timer = setInterval(() => !document.hidden && refresh(), REFRESH_MS);
     return () => clearInterval(timer);
   }, [refresh]);
 
@@ -121,7 +124,9 @@ export default function Home() {
 
   const chooseMetaMask = async () => {
     if (!metaMask()) {
-      notify("MetaMask isn't installed in this browser. You can use a test wallet instead.", "error");
+      notify(isOnline
+          ? "MetaMask isn't in this browser. Get it at metamask.io. On a phone, open this page inside the MetaMask app."
+          : "MetaMask isn't installed in this browser. You can use a test wallet instead.", "error");
       return;
     }
     try {
@@ -162,6 +167,10 @@ export default function Home() {
     <>
       <Head>
         <title>Virtual Land</title>
+        <meta
+          name="description"
+          content="A pixel city guestbook. Claim a building with free test ETH and leave a message on its billboard."
+        />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
       <main className={styles.page}>
@@ -258,7 +267,7 @@ export default function Home() {
 
         <p className={styles.note}>
           {offline ? (
-            "The local blockchain isn't running. Start it with: npm run city"
+            OFFLINE
           ) : (
             <>
               <span className={styles.mouse}>
