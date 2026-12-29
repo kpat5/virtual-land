@@ -1,8 +1,11 @@
 {
   "chainId": 84532,
   "name": "Base Sepolia",
-  "rpcUrls": ["https://sepolia.base.org", "https://base-sepolia-rpc.publicnode.com"],
+  "rpcUrls": [
+    "https://sepolia.base.org",
+    "https://base-sepolia-rpc.publicnode.com"
+  ],
   "explorerUrl": "https://sepolia.basescan.org",
   "faucetUrl": "https://docs.base.org/get-started/get-funds",
-  "cityAddress": ""
+  "cityAddress": "0xA627199C42130da3932b7c205fe0BC05519D3831"
 }
