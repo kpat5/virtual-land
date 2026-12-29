@@ -1,52 +1,65 @@
 # Virtual Land
 
-A pixel city guestbook. Buy a plot with test money, put your name, a message and a link on its billboard, and click around to see who else lives there. Ownership and billboards are recorded on a blockchain.
+A pixel city guestbook on the blockchain. Claim a building with free test ETH, leave a message on its billboard, and click around to see who else lives there.
 
-## Start it
+**[Visit the city](https://virtual-land-nine.vercel.app)** (no wallet needed to look around)
+
+[![The pixel city at sunset, with the Burj Khalifa, the Eiffel Tower and price tags above each plot](docs/city.jpg)](https://virtual-land-nine.vercel.app)
+
+## What you can do
+
+- **Explore.** Turn and zoom the city, switch between sunset, day and night, and click any building to read its billboard.
+- **Move in.** Buy one of 16 kinds of plot, from a city park to the Taj Mahal, and write your name, a message and an optional link.
+- **Watch it grow.** Every sale opens a new plot and moves the prices, so the city never runs out of room.
+
+It runs on Base Sepolia, a public test network, so no real money is involved. To buy a plot you need [MetaMask](https://metamask.io/download) and some [free test ETH](https://docs.base.org/get-started/get-funds).
+
+## The rules
+
+All of these are enforced by the [contract](contracts/PixelCity.sol), not only by the website.
+
+- **One plot per account.** Plots can't be resold or transferred.
+- **At least 12 plots are always for sale.** The six landmarks exist once. The ten ordinary kinds keep coming back.
+- **Prices follow demand.** Buying a plot raises the price of its kind by 30 points. Other ordinary kinds drop by 3, and unsold landmarks climb by 3. A price stays between half and three times its usual level.
+- **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link. Owners can rewrite theirs at any time.
+- **The city has an owner,** the account that deployed the contract. It receives the price of every plot. Only it can hide a billboard, or revert a sale without a refund and put the plot back on the market. Hidden text is no longer shown on the site but stays readable on the blockchain.
+
+## How it's made
+
+| Part | Built with |
+| --- | --- |
+| Contract | Solidity, OpenZeppelin's ERC-721, Hardhat |
+| City | Three.js, with every building made in code. It is drawn at a low resolution and scaled up to get the pixels |
+| Website | Next.js, React, TypeScript |
+| Wallets | ethers and MetaMask |
+| Hosting | Base Sepolia for the contract, Vercel for the website |
+
+Each purchase is tried without sending it first, so the site can give the actual reason when something would fail.
+
+## Run it yourself
+
+You need [Node.js](https://nodejs.org).
 
 ```shell
+git clone https://github.com/kpat5/virtual-land.git
+cd virtual-land
 npm install
 npm run city
 ```
 
-This starts a blockchain on your own computer, deploys the contract and opens the app at http://localhost:3000. Anything already running is reused. Press Ctrl+C to stop.
+This starts a blockchain on your own computer, deploys the contract and opens the app at http://localhost:3000. Press Ctrl+C to stop, which also clears that city.
 
-## How the city works
+Choose a **test wallet** under **Connect wallet** to buy a plot. They come with the local blockchain and hold test ETH. MetaMask works too, but its account needs test ETH from the local blockchain. If it reports a problem with the nonce after a restart, clear its activity and nonce data in its settings, under Developer tools (Advanced in older versions). The local city's owner is Hardhat's first account.
 
-- **Each account can own one plot.** It can buy again only if the city's owner reverts its sale. Someone with several accounts can still own several plots.
-- **Each plot is sold once.** It stays with its first owner, who can change its billboard at any time. Only the city's owner can undo a sale.
-- **There are always at least 12 plots for sale.** Purchases open new ones at the edge of the city.
-- **There are 16 kinds of plot.** Ten ordinary ones, such as parks, water parks and banks, keep coming back. The six landmarks, such as the Burj Khalifa and the Eiffel Tower, exist once.
-- **Prices follow demand.** Buying a plot raises the price of its kind by 30 points. Other ordinary kinds drop by 3, and unsold landmarks climb by 3. A price stays between half and three times its usual level.
-- **Billboards** hold a name of up to 20 characters, a message of 21 to 100, and an optional https link. A bought building always shows its owner's name. Click it to see the billboard.
+Run the contract's tests with `npm test`.
 
-Anyone can look around and read billboards without a wallet.
+## Put your own city online
 
-## The city's owner
+1. Run `npm run city:online -- --again` and open the page it names in the browser that has MetaMask. The account you choose there owns the new city for good. Its key never leaves MetaMask.
+2. Commit `online.json`, which now holds your city's address.
+3. Host the repository on a service that runs Next.js, such as Vercel.
 
-The account that deploys the contract owns the city. The price of every plot goes straight to it, so the contract holds no money. The contract lets only that account do two things. Connect it and click a bought building to find them.
-
-- **Hide billboard** replaces the name, message and link with a notice for visitors, until the owner shows them again. The text itself stays readable on the blockchain.
-- **Revert sale** takes the plot back without a refund, clears its billboard and puts it up for sale at the current price.
-
-On the local blockchain the owner is Hardhat's first account.
-
-## Wallets
-
-- **Test wallets** come with the local blockchain and hold test ETH. Choose one under **Connect wallet**. Use the second one to be another resident.
-- **MetaMask** is switched to the local network when you connect. Its account needs test ETH from the local blockchain before it can buy.
-
-Stopping the local blockchain clears all ownership. If MetaMask then reports a wrong nonce, clear its activity and nonce data in its settings, under Developer tools (Advanced in older versions).
-
-## Put it online
-
-The published site uses Base Sepolia, a public test network where ETH is free and has no value. `online.json` holds its settings and the city's address.
-
-1. Run `npm run city:online` and open the page it names in the browser that has MetaMask. The account you choose there owns the city for good, so use a new one. Its key never leaves MetaMask.
-2. Commit and push `online.json`.
-3. Host the repository on any service that runs Next.js, such as Vercel. `npm run build` uses the public city, and `npm run dev` uses the one on your computer. Set `NEXT_PUBLIC_NETWORK` to `online` or `local` to choose yourself.
-
-A changed contract needs `npm run city:online -- --again`, which starts a new, empty city.
+A production build uses the city in `online.json`, and `npm run dev` uses the one on your computer. Set `NEXT_PUBLIC_NETWORK` to `online` or `local` to choose yourself.
 
 ## Where things are
 
@@ -59,10 +72,4 @@ A changed contract needs `npm run city:online -- --again`, which starts a new, e
 | `lib/chain.ts` | Wallets and contract calls |
 | `lib/network.ts` | Chooses the public city or the one on this computer |
 
-To add a kind, extend the lists in the contract, `lib/catalog.ts` and `lib/buildings.ts` together, in the same order.
-
-## Test the contract
-
-```shell
-npm test
-```
+To add a kind of building, extend the lists in the contract, `lib/catalog.ts` and `lib/buildings.ts` together, in the same order.
